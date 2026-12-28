@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "Ảnh bìa của video giờ là khung hình đầu tiên nên hình không còn bị nhảy khi bắt đầu phát, và video HDR có màu đúng. Video mở đầu bằng màn hình đen dùng một hình ảnh sau đó. Ảnh bìa của các video hiện có được làm lại trong nền sau khi cập nhật",
+  ],
   'v0.7.4': [
     "Tệp đã xóa rồi được đưa trở lại với cùng tên (chẳng hạn khi điện thoại sao lưu lại) không được thêm nếu ảnh của chúng đã bị xóa vĩnh viễn trong Wanmory; giờ đây chúng được thêm như ảnh mới",
   ],

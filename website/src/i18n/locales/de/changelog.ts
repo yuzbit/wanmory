@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "Das Vorschaubild eines Videos ist jetzt sein erstes Bild, sodass beim Abspielen nichts mehr springt, und HDR-Videos haben die richtigen Farben. Videos, die schwarz beginnen, bekommen ein späteres Bild. Die Vorschaubilder vorhandener Videos werden nach dem Update im Hintergrund neu erstellt",
+  ],
   'v0.7.4': [
     "Dateien, die gelöscht und später unter demselben Namen zurückgelegt wurden (etwa bei einer neuen Handysicherung), wurden nicht hinzugefügt, wenn ihre Fotos in Wanmory endgültig gelöscht worden waren; jetzt werden sie als neue Fotos hinzugefügt",
   ],

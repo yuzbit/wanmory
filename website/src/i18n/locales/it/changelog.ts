@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "La copertina di un video è ora il suo primo fotogramma, quindi l’immagine non salta più all’avvio della riproduzione, e i video HDR hanno i colori giusti. Quelli che iniziano con il nero usano un’immagine successiva. Le copertine dei video esistenti vengono rifatte in background dopo l’aggiornamento",
+  ],
   'v0.7.4': [
     "I file eliminati e poi rimessi con lo stesso nome (ad esempio da un nuovo backup del telefono) non venivano aggiunti se le loro foto erano state eliminate definitivamente in Wanmory; ora vengono aggiunti come nuove foto",
   ],

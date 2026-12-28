@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "La portada de un vídeo es ahora su primer fotograma, así que la imagen ya no salta al empezar a reproducirse, y los vídeos HDR tienen los colores correctos. Los que empiezan en negro usan una imagen posterior. Las portadas de los vídeos existentes se rehacen en segundo plano tras la actualización",
+  ],
   'v0.7.4': [
     "Los archivos eliminados y devueltos después con el mismo nombre (por ejemplo, en una nueva copia del teléfono) no se añadían si sus fotos se habían eliminado definitivamente en Wanmory; ahora se añaden como fotos nuevas",
   ],

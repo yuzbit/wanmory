@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "A capa de um vídeo agora é o primeiro quadro, então a imagem não pula mais quando a reprodução começa, e os vídeos HDR têm as cores certas. Os que começam em preto usam uma imagem posterior. As capas dos vídeos existentes são refeitas em segundo plano após a atualização",
+  ],
   'v0.7.4': [
     "Arquivos excluídos e depois devolvidos com o mesmo nome (em um novo backup do celular, por exemplo) não eram adicionados se suas fotos tivessem sido excluídas permanentemente no Wanmory; agora são adicionados como fotos novas",
   ],

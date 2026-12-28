@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "동영상 커버가 첫 프레임으로 바뀌어 재생을 시작할 때 화면이 튀지 않으며, HDR 동영상의 커버도 올바른 색으로 표시됩니다. 검은 화면으로 시작하는 동영상은 이후 장면을 사용합니다. 기존 동영상의 커버는 업데이트 후 백그라운드에서 다시 만들어집니다",
+  ],
   'v0.7.4': [
     "Wanmory에서 영구 삭제한 사진과 같은 이름의 파일을 나중에 다시 넣어도(휴대폰 재백업 등) 추가되지 않았습니다. 이제 새 사진으로 추가됩니다",
   ],

@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "影片封面改用第一幀，開始播放時畫面不會再跳一下，HDR 影片的封面顏色也和播放時一致；開頭是黑畫面的影片使用後面的畫面。以前的影片會在更新後由背景重新製作封面",
+  ],
   'v0.7.4': [
     "在相簿裡永久刪除過的照片，之後同名檔案重新放回來（例如手機重新備份）時沒有匯入；現在會當作新照片匯入",
   ],

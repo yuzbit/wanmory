@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "La couverture d’une vidéo est maintenant sa première image : plus de saut au début de la lecture, et les vidéos HDR ont les bonnes couleurs. Celles qui commencent par du noir utilisent une image suivante. Les couvertures des vidéos existantes sont refaites en arrière-plan après la mise à jour",
+  ],
   'v0.7.4': [
     "Les fichiers supprimés puis remis sous le même nom (par une nouvelle sauvegarde du téléphone, par exemple) n’étaient pas ajoutés si leurs photos avaient été supprimées définitivement dans Wanmory ; ils sont maintenant ajoutés comme de nouvelles photos",
   ],

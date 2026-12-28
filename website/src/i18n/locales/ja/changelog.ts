@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.5': [
+    "動画のカバーが最初のフレームになり、再生を始めても画面が切り替わって見えなくなりました。HDR 動画のカバーも正しい色で表示されます。黒い画面で始まる動画は、その後の場面を使います。既存の動画のカバーは、更新後にバックグラウンドで作り直されます",
+  ],
   'v0.7.4': [
     "Wanmory で完全に削除した写真と同じ名前のファイルを後から戻しても（スマートフォンの再バックアップなど）追加されませんでした。新しい写真として追加されるようになりました",
   ],
