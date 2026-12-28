@@ -234,7 +234,8 @@ func run(ctx context.Context) error {
 		return err == nil && v != "off"
 	})
 	go geoService.Run(ctx)
-	go assetService.BackfillBlur(ctx) // 以前传的照片补上占位小图
+	go assetService.BackfillBlur(ctx)   // 以前传的照片补上占位小图
+	go assetService.BackfillCovers(ctx) // 以前的视频封面换成第一帧
 	// 放在 YesNAS 里：谁能读哪个文件夹由 YesNAS 确认（它只认本机直连），宿主机的 /mnt 以只读挂进容器
 	if hostURL := os.Getenv("WANMORY_HOST_URL"); hostURL != "" {
 		mounts, err := assets.ParseMounts(os.Getenv("WANMORY_HOST_MOUNTS"))

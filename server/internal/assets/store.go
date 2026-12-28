@@ -889,8 +889,8 @@ func (s *Store) SetUploader(ctx context.Context, id, user uuid.UUID, dup bool) e
 
 func (s *Store) SetDerivatives(ctx context.Context, id uuid.UUID, thumbnail, preview, blur string) error {
 	_, err := s.db.ExecContext(ctx, `
-		UPDATE assets SET thumbnail_path = $2, preview_path = $3, blur = $4, updated_at = now()
-		WHERE id = $1`, id, thumbnail, preview, blur)
+		UPDATE assets SET thumbnail_path = $2, preview_path = $3, blur = $4, cover_version = $5, updated_at = now()
+		WHERE id = $1`, id, thumbnail, preview, blur, coverVersion)
 	return err
 }
 

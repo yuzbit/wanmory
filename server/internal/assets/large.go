@@ -37,7 +37,7 @@ func (s *Service) serveLarge(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, max-age=86400")
 	small := a.Width != nil && a.Height != nil && max(*a.Width, *a.Height) <= previewSize
 	if a.Type != TypeImage || small {
-		http.ServeFile(w, r, *a.PreviewPath)
+		http.ServeFile(w, r, a.viewPath())
 		return
 	}
 	dest := largePath(*a.PreviewPath)
@@ -78,14 +78,15 @@ func (s *Service) makeLarge(r *http.Request, a *Asset, dest string) error {
 	return os.Rename(tmp, dest)
 }
 
-// withLarge 删除照片时连大图一起删：大图存在才加进要删的文件里（大多数照片没有大图，不算「找不到的文件」）
+// withLarge 删除照片时连大图、视频的封面一起删：存在才加进要删的文件里（大多数照片没有，不算「找不到的文件」）
 func withLarge(files []string, preview *string) []string {
 	if preview == nil {
 		return files
 	}
-	p := largePath(*preview)
-	if _, err := os.Stat(p); err == nil || !errors.Is(err, fs.ErrNotExist) {
-		files = append(files, p)
+	for _, p := range []string{largePath(*preview), coverPath(*preview)} {
+		if _, err := os.Stat(p); err == nil || !errors.Is(err, fs.ErrNotExist) {
+			files = append(files, p)
+		}
 	}
 	return files
 }

@@ -269,7 +269,10 @@ func (s *Service) serveFile(kind fileKind) http.HandlerFunc {
 		case fileThumbnail:
 			path = a.ThumbnailPath
 		case filePreview:
-			path = a.PreviewPath
+			if a.PreviewPath != nil {
+				p := a.viewPath()
+				path = &p
+			}
 		case fileOriginal:
 			path = &a.OriginalPath
 		}

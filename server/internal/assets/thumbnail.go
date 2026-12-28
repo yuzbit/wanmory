@@ -49,6 +49,9 @@ func (s *Service) runThumbnail(ctx context.Context, job *jobs.Job) error {
 		if err := makeDerivatives(ctx, frame, thumb, preview); err != nil {
 			return err
 		}
+		if err := makeCover(ctx, a.OriginalPath, thumb, preview); err != nil { // 缩略图换成第一帧的，见 cover.go
+			log.Printf("assets: cannot make the cover of video %s, using second 1 instead: %s", a.ID, oneLine(err))
+		}
 	} else if err := imageDerivatives(ctx, a, thumb, preview); err != nil {
 		return err
 	}
