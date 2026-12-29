@@ -286,9 +286,6 @@ type Filter struct {
 	smart      *SmartRules // 相册是自动同步的智能相册时，按它的条件筛（resolveAlbum 填）
 	ownPrivate bool        // 相册是 User 自己的私有相册（resolveAlbum 填）
 	blocked    bool        // 相册是别人的私有相册，User 看不到（resolveAlbum 填）
-	// 看的是自动同步的共享智能相册：主人符合条件的照片在相册里大家都看得到（它们不在 album_assets 里，
-	// db.Visible 管不到；resolveAlbum 填）
-	smartOwner *uuid.UUID
 	// 只要拍摄时间在 [From, To) 之间的，网页上在日历里点了某年、某月、某天时用。为空表示不限
 	From, To *time.Time
 }
@@ -474,12 +471,7 @@ func (f Filter) where(args *[]any) string {
 	}
 	// 只有自己看得到的：自己传的、别人分享给自己的、全家共用的（见 db.Visible）
 	*args = append(*args, f.User)
-	visible := db.Visible("assets", fmt.Sprintf("$%d", len(*args)))
-	if f.smartOwner != nil {
-		*args = append(*args, *f.smartOwner)
-		visible = fmt.Sprintf(`(%s OR uploaded_by = $%d)`, visible, len(*args))
-	}
-	sql += ` AND ` + visible
+	sql += ` AND ` + db.Visible("assets", fmt.Sprintf("$%d", len(*args)))
 	if f.Scope == ScopeHidden { // 每个人的「已隐藏」只有自己隐藏的；隐藏的照片别人哪里都看不到（ScopeNormal 本来就不要）
 		*args = append(*args, f.User)
 		sql += fmt.Sprintf(` AND hidden_by = $%d`, len(*args))

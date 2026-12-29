@@ -155,13 +155,8 @@ func (s *Store) smartStats(ctx context.Context, a *Album, user uuid.UUID) error 
 		args = append(args, user)
 		scope = `deleted_at IS NULL AND (NOT hidden OR hidden_by = $1)`
 	}
-	// 看得到的，加上（共享相册）主人符合条件的照片，和打开相册时一样（见 Filter.smartOwner）
 	args = append(args, user)
 	visible := db.Visible("assets", fmt.Sprintf("$%d", len(args)))
-	if !a.Private && a.Owner != nil {
-		args = append(args, *a.Owner)
-		visible = fmt.Sprintf(`(%s OR uploaded_by = $%d)`, visible, len(args))
-	}
 	where := ` WHERE ` + scope + ` AND ` + visible + ` AND ` + a.Rules.SQL(&args)
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM assets`+where, args...).Scan(&a.Count); err != nil {
 		return err
@@ -238,6 +233,9 @@ func (s *Store) CreateAlbum(ctx context.Context, owner uuid.UUID, share Sharing,
 	if err != nil {
 		return uuid.Nil, err
 	}
+	if err := syncSmartShared(ctx, tx, id); err != nil {
+		return uuid.Nil, err
+	}
 	return id, tx.Commit()
 }
 
@@ -293,6 +291,9 @@ func (s *Store) UpdateAlbum(ctx context.Context, id uuid.UUID, name string, rule
 			err = snapshot(ctx, tx, id, *rules)
 		}
 		if err != nil {
+			return err
+		}
+		if err := syncSmartShared(ctx, tx, id); err != nil {
 			return err
 		}
 	}
@@ -358,9 +359,6 @@ func (s *Store) resolveAlbum(ctx context.Context, f *Filter) error {
 	f.ownPrivate = acc.Private
 	rules, err := s.albumRules(ctx, *f.Album)
 	f.smart = rules
-	if rules != nil && !acc.Private {
-		f.smartOwner = acc.Owner
-	}
 	return err
 }
 
@@ -494,6 +492,9 @@ func (s *Store) SetAlbumPrivacy(ctx context.Context, user, id uuid.UUID, share S
 		_, err = tx.ExecContext(ctx, `UPDATE assets SET hidden_via = NULL WHERE hidden_via = $1`, id)
 	}
 	if err != nil {
+		return err
+	}
+	if err := syncSmartShared(ctx, tx, id); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -1000,19 +1001,90 @@ func (s *Store) SyncSmartHidden(ctx context.Context) error {
 	return nil
 }
 
-// RunHiddenSync 在后台定时做 SyncSmartHidden，直到 ctx 结束；KickHiddenSync 让它马上做一次
+// syncSmartShared 让 smart_shared 里这个相册的照片和条件一致：共享的、自动同步的智能相册是主人自己传的、现在符合条件的照片，
+// 别的相册没有。能看相册的人靠它看得到这些照片（见 db.Visible）
+func syncSmartShared(ctx context.Context, tx *sql.Tx, album uuid.UUID) error {
+	var owner *uuid.UUID
+	var raw []byte
+	err := tx.QueryRowContext(ctx, `SELECT owner_id, rules FROM albums
+		WHERE id = $1 AND NOT private AND kind = 'smart' AND auto_sync AND rules IS NOT NULL AND owner_id IS NOT NULL`, album).Scan(&owner, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		_, err = tx.ExecContext(ctx, `DELETE FROM smart_shared WHERE album_id = $1`, album)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	var rules SmartRules
+	if err := json.Unmarshal(raw, &rules); err != nil {
+		return err
+	}
+	args := []any{album, *owner}
+	_, err = tx.ExecContext(ctx, `
+		WITH want AS MATERIALIZED (SELECT id FROM assets WHERE `+scopeConditions[ScopeNormal]+` AND uploaded_by = $2 AND `+rules.SQL(&args)+`),
+		     gone AS (DELETE FROM smart_shared WHERE album_id = $1 AND asset_id NOT IN (SELECT id FROM want))
+		INSERT INTO smart_shared (album_id, asset_id)
+		SELECT $1, id FROM want WHERE id NOT IN (SELECT asset_id FROM smart_shared WHERE album_id = $1)
+		ON CONFLICT DO NOTHING`, args...)
+	return err
+}
+
+// SyncSmartShared 把所有共享的、自动同步的智能相册同步一遍：照片随时会因为新上传、认出人脸、改收藏星级而符合或不再符合条件
+func (s *Store) SyncSmartShared(ctx context.Context) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM albums WHERE NOT private AND kind = 'smart' AND auto_sync`)
+	if err != nil {
+		return err
+	}
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	var failed error
+	for _, id := range ids { // 一个相册出错不耽误别的
+		if err := s.syncShared(ctx, id); err != nil {
+			failed = fmt.Errorf("album %s: %w", id, err)
+		}
+	}
+	return failed
+}
+
+func (s *Store) syncShared(ctx context.Context, album uuid.UUID) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := syncSmartShared(ctx, tx, album); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RunHiddenSync 在后台定时做 SyncSmartHidden 和 SyncSmartShared，直到 ctx 结束；KickHiddenSync 让它马上做一次
 func (s *Service) RunHiddenSync(ctx context.Context) {
 	tick := time.NewTicker(20 * time.Second)
 	defer tick.Stop()
 	for {
+		if err := s.store.SyncSmartHidden(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("assets: syncing hidden photos in smart albums failed: %v", err)
+		}
+		if err := s.store.SyncSmartShared(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("assets: syncing shared photos in smart albums failed: %v", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		case <-s.hiddenKick:
-		}
-		if err := s.store.SyncSmartHidden(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("assets: syncing hidden photos in smart albums failed: %v", err)
 		}
 	}
 }

@@ -8,7 +8,7 @@ import "strings"
 //   - 上传的人把这张分享给了他（asset_shares），或者把自己传的全部分享给了他（library_shares）
 //   - 照片在一个共享相册里，是上传的人自己放进去的（或者相册主人就是上传的人），而看的人能看这个相册
 //     （全家的共享相册，或者他是主人、成员）。别人分享给自己的照片放进相册不算，不会转分享出去。
-//     自动同步的智能相册没有 album_assets，见 assets.Filter 的 smartOwner
+//     自动同步的智能相册没有 album_assets，符合条件的照片在 smart_shared 里（见 assets.SyncSmartShared）
 //
 // 管理员也一样：只看得到自己的和别人分享的，看不到别人的内容（管理员管统计、账号、AI 服务，不看照片）。
 // 访客（没登录）用 uuid.Nil，只看得到全家都能看的。隐藏、删除另外判断。
@@ -23,5 +23,9 @@ func Visible(a, u string) string {
 			  AND (val.owner_id = A.uploaded_by OR vx.added_by = A.uploaded_by)
 			  AND (val.owner_id = $U
 			       OR NOT EXISTS (SELECT 1 FROM album_members vm WHERE vm.album_id = val.id)
+			       OR EXISTS (SELECT 1 FROM album_members vm WHERE vm.album_id = val.id AND vm.user_id = $U)))
+		OR EXISTS (SELECT 1 FROM smart_shared vs JOIN albums val ON val.id = vs.album_id
+			WHERE vs.asset_id = A.id AND NOT val.private AND val.kind = 'smart' AND val.auto_sync AND val.owner_id = A.uploaded_by
+			  AND (NOT EXISTS (SELECT 1 FROM album_members vm WHERE vm.album_id = val.id)
 			       OR EXISTS (SELECT 1 FROM album_members vm WHERE vm.album_id = val.id AND vm.user_id = $U)))))`)
 }
