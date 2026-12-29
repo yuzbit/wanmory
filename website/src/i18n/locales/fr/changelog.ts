@@ -3,6 +3,11 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.6': [
+    "Les albums intelligents peuvent réunir les photos par personne, catégorie IA, lieu et texte sur la photo. Pour les personnes : l’une d’elles, toutes ensemble ou aucune ; les lieux vont du pays à la ville",
+    "Dans YesNAS, les membres suivent ses utilisateurs : on peut partager tout de suite avec ceux qui peuvent y utiliser Photos, sans qu’ils aient ouvert l’album, et les changements de nom et de droits d’administrateur sont repris. Supprimer un utilisateur supprime aussi le membre ; les photos importées de ses dossiers quittent la bibliothèque, les fichiers restent (nécessite YesNAS 0.8.28)",
+    "Avec plusieurs conditions dans un album intelligent, les valeurs choisies n’étaient plus visibles",
+  ],
   'v0.7.5': [
     "La couverture d’une vidéo est maintenant sa première image : plus de saut au début de la lecture, et les vidéos HDR ont les bonnes couleurs. Celles qui commencent par du noir utilisent une image suivante. Les couvertures des vidéos existantes sont refaites en arrière-plan après la mise à jour",
   ],

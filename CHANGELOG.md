@@ -4,6 +4,12 @@ Each version's section becomes the notes of its GitHub Release, which Settings �
 Newest first; headings look like `## v0.5.1 — 2026-11-17`. Fixes start with `Fix: `.
 Translations live in `website/src/i18n/locales/<lang>/changelog.ts`, one string per bullet in the same order.
 
+## v0.7.6 — 2026-12-29
+
+- Smart albums can collect photos by people, AI category, place and text in the photo. People can be any of, all of (two people together) or none of; places go from country to city
+- Inside YesNAS, members follow its users: whoever is allowed Photos there can be shared with right away, without opening the album first, and new names and admin rights carry over. When a user is deleted, so is the member; photos imported from their folders leave the library while the files stay (needs YesNAS 0.8.28)
+- Fix: With several conditions in a smart album, the chosen values were squeezed out of sight
+
 ## v0.7.5 — 2026-12-28
 
 - A video's cover is now its first frame, so nothing jumps when it starts playing, and HDR videos have the right colors. Videos that open on black use a later picture. Covers of existing videos are redone in the background after the update

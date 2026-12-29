@@ -3,6 +3,11 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.6': [
+    "Album thông minh có thể gom ảnh theo người, phân loại AI, địa điểm và chữ trong ảnh. Với người, có thể chọn một trong số họ, tất cả cùng có hoặc không có; địa điểm chọn được từ quốc gia đến thành phố",
+    "Trong YesNAS, thành viên đi theo người dùng của YesNAS: ai được phép dùng Ảnh ở đó thì có thể chia sẻ ngay mà không cần mở album trước, tên và quyền quản trị thay đổi cũng được cập nhật. Khi xóa người dùng, thành viên cũng bị xóa; ảnh nhập từ thư mục của họ rời khỏi thư viện còn tệp vẫn giữ nguyên (cần YesNAS 0.8.28)",
+    "Khi album thông minh có nhiều điều kiện, các giá trị đã chọn bị ẩn mất",
+  ],
   'v0.7.5': [
     "Ảnh bìa của video giờ là khung hình đầu tiên nên hình không còn bị nhảy khi bắt đầu phát, và video HDR có màu đúng. Video mở đầu bằng màn hình đen dùng một hình ảnh sau đó. Ảnh bìa của các video hiện có được làm lại trong nền sau khi cập nhật",
   ],

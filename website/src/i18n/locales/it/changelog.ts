@@ -3,6 +3,11 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.6': [
+    "Gli album intelligenti possono raccogliere le foto per persone, categoria IA, luogo e testo nella foto. Per le persone: una qualsiasi, tutte insieme o nessuna; i luoghi vanno dal Paese alla città",
+    "In YesNAS i membri seguono i suoi utenti: con chi può usare Foto lì si può condividere subito, senza che apra prima l’album, e i cambi di nome e di diritti di amministratore vengono ripresi. Eliminando un utente si elimina anche il membro; le foto importate dalle sue cartelle lasciano la libreria, i file restano (richiede YesNAS 0.8.28)",
+    "Con più condizioni in un album intelligente, i valori scelti non si vedevano",
+  ],
   'v0.7.5': [
     "La copertina di un video è ora il suo primo fotogramma, quindi l’immagine non salta più all’avvio della riproduzione, e i video HDR hanno i colori giusti. Quelli che iniziano con il nero usano un’immagine successiva. Le copertine dei video esistenti vengono rifatte in background dopo l’aggiornamento",
   ],

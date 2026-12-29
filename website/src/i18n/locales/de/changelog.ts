@@ -3,6 +3,11 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.6': [
+    "Intelligente Alben können Fotos nach Personen, KI-Kategorie, Ort und Text im Foto sammeln. Bei Personen geht eine von mehreren, alle zusammen oder keine; Orte reichen vom Land bis zur Stadt",
+    "In YesNAS richten sich die Mitglieder nach dessen Benutzern: Wer dort Fotos nutzen darf, kann sofort ausgewählt werden, ohne das Album vorher zu öffnen; neue Namen und Adminrechte werden übernommen. Wird ein Benutzer gelöscht, verschwindet auch das Mitglied; aus seinen Ordnern importierte Fotos verlassen die Bibliothek, die Dateien bleiben (benötigt YesNAS 0.8.28)",
+    "Bei mehreren Bedingungen in einem intelligenten Album waren die gewählten Werte nicht mehr zu sehen",
+  ],
   'v0.7.5': [
     "Das Vorschaubild eines Videos ist jetzt sein erstes Bild, sodass beim Abspielen nichts mehr springt, und HDR-Videos haben die richtigen Farben. Videos, die schwarz beginnen, bekommen ein späteres Bild. Die Vorschaubilder vorhandener Videos werden nach dem Update im Hintergrund neu erstellt",
   ],
