@@ -4,6 +4,10 @@ Each version's section becomes the notes of its GitHub Release, which Settings �
 Newest first; headings look like `## v0.5.1 — 2026-11-17`. Fixes start with `Fix: `.
 Translations live in `website/src/i18n/locales/<lang>/changelog.ts`, one string per bullet in the same order.
 
+## v0.7.7 — 2026-12-29
+
+- Fix: Photos in an automatically synced smart album couldn't be opened by the people it was shared with: thumbnails failed to load and the photos were missing from their library and the mobile app
+
 ## v0.7.6 — 2026-12-29
 
 - Smart albums can collect photos by people, AI category, place and text in the photo. People can be any of, all of (two people together) or none of; places go from country to city

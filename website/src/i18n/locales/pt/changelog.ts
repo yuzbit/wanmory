@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.7': [
+    "As pessoas com quem um álbum inteligente sincronizado automaticamente era compartilhado não conseguiam abrir as fotos: as miniaturas não carregavam e as fotos não apareciam na biblioteca delas nem no aplicativo",
+  ],
   'v0.7.6': [
     "Os álbuns inteligentes podem reunir fotos por pessoas, categoria de IA, lugar e texto na foto. Em pessoas, dá para escolher alguma, todas juntas ou nenhuma; os lugares vão do país à cidade",
     "No YesNAS, os membros acompanham os usuários dele: dá para compartilhar na hora com quem pode usar Fotos lá, sem que a pessoa abra o álbum antes, e mudanças de nome e de direitos de administrador são aplicadas. Ao excluir um usuário, o membro também é excluído; as fotos importadas das pastas dele saem da biblioteca e os arquivos permanecem (requer YesNAS 0.8.28)",

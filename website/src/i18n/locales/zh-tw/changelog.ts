@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.7': [
+    "自動同步的智慧相簿分享給別人後，對方打不開裡面的照片：縮圖載入失敗，圖庫和手機 App 裡也沒有",
+  ],
   'v0.7.6': [
     "智慧相簿可以依人物、AI 分類、地點和圖中文字收集照片。人物可以選有其中一人、同時有（兩個人的合照）或沒有；地點可以選國家、省州或城市",
     "裝在 YesNAS 裡時，成員自動跟著 YesNAS 的使用者走：在那裡開了相簿權限，不用先打開相簿就能分享給他，改名和管理員身分也會跟著變。刪除使用者時成員一起刪除，從他的資料夾匯入的照片離開相簿，原檔案不動（需要 YesNAS 0.8.28）",

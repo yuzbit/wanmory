@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.7': [
+    "Fotos in einem automatisch synchronisierten intelligenten Album ließen sich von den Personen, mit denen es geteilt war, nicht öffnen: Vorschaubilder wurden nicht geladen, und die Fotos fehlten in ihrer Mediathek und in der App",
+  ],
   'v0.7.6': [
     "Intelligente Alben können Fotos nach Personen, KI-Kategorie, Ort und Text im Foto sammeln. Bei Personen geht eine von mehreren, alle zusammen oder keine; Orte reichen vom Land bis zur Stadt",
     "In YesNAS richten sich die Mitglieder nach dessen Benutzern: Wer dort Fotos nutzen darf, kann sofort ausgewählt werden, ohne das Album vorher zu öffnen; neue Namen und Adminrechte werden übernommen. Wird ein Benutzer gelöscht, verschwindet auch das Mitglied; aus seinen Ordnern importierte Fotos verlassen die Bibliothek, die Dateien bleiben (benötigt YesNAS 0.8.28)",
