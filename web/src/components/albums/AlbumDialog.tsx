@@ -92,7 +92,7 @@ export default function AlbumDialog({
         onSubmit={submit}
         className={cx(
           'dialog-card glass-dialog max-h-[90vh] w-full overflow-y-auto rounded-dialog p-6 transition-[max-width] duration-200',
-          smart ? 'max-w-130' : 'max-w-105',
+          smart ? 'max-w-150' : 'max-w-105',
         )}
       >
         {/* 和其他弹出窗口（Modal）一样的头：上面居中的圆形图标，下面居中的标题和一行说明；没有「×」 */}

@@ -53,7 +53,7 @@ const (
 var (
 	errSSOOff     = errors.New("单点登录还没有设置")
 	errSSOExpired = errors.New("登录已经过期，请重新登录")
-	errSSOBadName = errors.New("NAS 账号的用户名不能用作万象的名字（要 1 到 20 个字）")
+	errSSOBadName = errors.New("NAS 账号的用户名不能用作万象的名字（要 1 到 24 个字）")
 )
 
 // ssoConfig 是管理员填的：YesNAS 的发行者地址、客户端 ID、客户端密钥；Auto 是没登录时自动跳去登录
@@ -318,6 +318,7 @@ func (s *Service) ssoCallback(w http.ResponseWriter, r *http.Request) {
 		ssoFail(w, r, errors.New("NAS："+msg))
 		return
 	}
+	s.freshHost(r.Context()) // 刚删掉又新建的同名账号：先把旧的成员删掉
 	c, err := s.loadSSO(r.Context())
 	if err == nil && !c.enabled() {
 		err = errSSOOff
@@ -708,7 +709,7 @@ func (s *Service) ssoUser(ctx context.Context, issuer string, c *idClaims) (u, s
 	if name == "" {
 		name = strings.TrimSpace(c.Name)
 	}
-	if n := utf8.RuneCountInString(name); n == 0 || n > maxName {
+	if n := utf8.RuneCountInString(name); n == 0 || n > maxHostName {
 		return nil, nil, errSSOBadName
 	}
 	admin := c.Role == "admin"

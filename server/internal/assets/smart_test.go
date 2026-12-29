@@ -1,8 +1,14 @@
 package assets
 
 import (
+	"os"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
+
+	"github.com/wanmory/wanmory/server/internal/db"
 )
 
 func TestSmartRulesValidate(t *testing.T) {
@@ -16,6 +22,10 @@ func TestSmartRulesValidate(t *testing.T) {
 		{Field: "rating", Op: "gt", Value: "3"},
 		{Field: "flash", Op: "is_not", Value: "fired"},
 		{Field: "album", Op: "is_not", Value: "9b1efbbd-7a24-46ca-9dea-21c0476bb750"},
+		{Field: "person", Op: "all", Values: []string{"9b1efbbd-7a24-46ca-9dea-21c0476bb750", "9b1efbbd-7a24-46ca-9dea-21c0476bb751"}},
+		{Field: "tag", Op: "is_not", Values: []string{"food", "pet"}},
+		{Field: "place", Op: "is", Values: []string{"cn", "us|伊利诺伊州", "cz||布拉格"}},
+		{Field: "text", Op: "includes", Value: "发票"},
 	}
 	for _, r := range ok {
 		if err := (SmartRules{Match: "all", Rules: []Rule{r}, TZ: "Asia/Shanghai"}).Validate(); err != nil {
@@ -33,6 +43,12 @@ func TestSmartRulesValidate(t *testing.T) {
 		{Field: "iso", Op: "gt", Value: "abc"},
 		{Field: "rating", Op: "is", Value: "6"},
 		{Field: "album", Op: "is", Value: "not-an-id"},
+		{Field: "person", Op: "is", Value: "小宝"},
+		{Field: "person", Op: "is"},
+		{Field: "tag", Op: "is", Value: "selfie"},
+		{Field: "tag", Op: "all", Value: "food"},
+		{Field: "place", Op: "is", Value: "|x"},
+		{Field: "place", Op: "is", Value: "cn|"},
 	}
 	for _, r := range bad {
 		if err := (SmartRules{Match: "all", Rules: []Rule{r}, TZ: "Asia/Shanghai"}).Validate(); err == nil {
@@ -84,6 +100,92 @@ func TestParseNumber(t *testing.T) {
 	for in, want := range map[string]float64{"1/125": 0.008, "2.8": 2.8, " 400 ": 400, "1/4s": 0.25} {
 		if got, err := parseNumber(in); err != nil || got != want {
 			t.Errorf("parseNumber(%q) = %v, %v", in, got, err)
+		}
+	}
+}
+
+// 人物、AI 分类、地点、照片里的字真的查得对。要真的数据库，没有就跳过（见 TestMoveSource）
+func TestSmartRulesAI(t *testing.T) {
+	url := os.Getenv("WANMORY_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("没有测试数据库")
+	}
+	ctx := t.Context()
+	conn, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.Migrate(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO geo_places (key, city, state, country, country_code) VALUES
+		('80.01,1.01', '甲城', '甲省', '甲国', 'xa'), ('80.02,1.02', '乙城', '甲省', '甲国', NULL), ('80.03,1.03', '丙城', NULL, '丙国', 'xc')`)
+	mom, kid := uuid.New(), uuid.New()
+	exec(`INSERT INTO people (id) VALUES ($1), ($2)`, mom, kid)
+	put := func(name string, lat, lon any, tag, text string, who ...uuid.UUID) {
+		t.Helper()
+		var id uuid.UUID
+		if err := tx.QueryRowContext(ctx, `INSERT INTO assets (original_path, type, mime_type, checksum, file_size, file_mtime, latitude, longitude, tags, ocr_text)
+			VALUES ($1, 'image', 'image/jpeg', $2, 1, now(), $3, $4, CASE WHEN $5 = '' THEN '{}'::text[] ELSE ARRAY[$5] END, NULLIF($6, '')) RETURNING id`,
+			"/smart-ai/"+name, []byte(uuid.NewString()), lat, lon, tag, text).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		for _, p := range who {
+			exec(`INSERT INTO faces (asset_id, model_id, box_x, box_y, box_w, box_h, landmarks, score, blur, yaw, good, embedding, person_id)
+				VALUES ($1, 'm', 0, 0, 1, 1, '[]', 1, 1, 0, true, array_fill(0.1, ARRAY[512])::vector, $2)`, id, p)
+		}
+	}
+	put("a", 80.01, 1.01, "food", "", mom)
+	put("b", 80.02, 1.02, "pet", "", mom, kid)
+	put("c", 80.03, 1.03, "", "增值税发票", kid)
+	put("d", nil, nil, "", "")
+	for _, c := range []struct {
+		rule Rule
+		want string
+	}{
+		{Rule{Field: "person", Op: "is", Value: mom.String()}, "ab"},
+		{Rule{Field: "person", Op: "is", Values: []string{mom.String(), kid.String()}}, "abc"},
+		{Rule{Field: "person", Op: "all", Values: []string{mom.String(), kid.String()}}, "b"},
+		{Rule{Field: "person", Op: "is_not", Values: []string{mom.String()}}, "cd"},
+		{Rule{Field: "tag", Op: "is", Values: []string{"food", "pet"}}, "ab"},
+		{Rule{Field: "tag", Op: "is_not", Values: []string{"food"}}, "bcd"},
+		{Rule{Field: "place", Op: "is", Value: "甲国"}, "ab"},
+		{Rule{Field: "place", Op: "is", Value: "xa"}, "a"},
+		{Rule{Field: "place", Op: "is", Values: []string{"甲国|甲省|乙城", "xc||丙城"}}, "bc"},
+		{Rule{Field: "place", Op: "is_not", Value: "甲国|甲省"}, "cd"},
+		{Rule{Field: "text", Op: "includes", Value: "发票"}, "c"},
+	} {
+		rules := SmartRules{Match: "all", Rules: []Rule{c.rule}, TZ: "UTC"}
+		if err := rules.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		var args []any
+		rows, err := tx.QueryContext(ctx, `SELECT right(original_path, 1) FROM assets WHERE original_path LIKE '/smart-ai/%' AND `+rules.SQL(&args), args...)
+		if err != nil {
+			t.Fatal(c.rule, err)
+		}
+		var got []string
+		for rows.Next() {
+			var v string
+			_ = rows.Scan(&v)
+			got = append(got, v)
+		}
+		rows.Close()
+		slices.Sort(got)
+		if strings.Join(got, "") != c.want {
+			t.Errorf("%+v 得到 %v，应该是 %s", c.rule, got, c.want)
 		}
 	}
 }

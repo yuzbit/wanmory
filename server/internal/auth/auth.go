@@ -56,6 +56,9 @@ type User struct {
 	CreatedAt   time.Time `json:"created_at"`
 	// Locale 是自己选的界面语言（只在自己登录的回答里有，成员列表里不带）；空字符串是跟着浏览器
 	Locale string `json:"locale,omitempty"`
+	// Host：成员是跟着 YesNAS 的账号来的，在 YesNAS 里加、删、改名；Away：他现在不能用相册（见 hostmembers.go）。只在成员列表里有
+	Host bool `json:"host,omitempty"`
+	Away bool `json:"away,omitempty"`
 }
 
 type Service struct {
@@ -68,6 +71,8 @@ type Service struct {
 	ssoSt   *ssoState
 	// 代人上传的令牌（importer.go），空的是关着
 	importToken string
+	// 成员跟着 YesNAS 的账号走（hostmembers.go），没装在 YesNAS 里是 nil
+	host *hostSync
 }
 
 // SettingGuest 是设置里的「访客浏览」（on / off，默认 off），见 SetGuest
@@ -193,7 +198,12 @@ func (s *Service) Logout(ctx context.Context, token string) error {
 
 // Users 是所有家庭成员，管理员在前，再按加入的先后
 func (s *Service) Users(ctx context.Context) ([]User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, name, is_admin, avatar_id, avatar_style, created_at FROM users ORDER BY is_admin DESC, created_at`)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT u.id, u.name, u.is_admin, u.avatar_id, u.avatar_style, u.created_at, l.user_id IS NOT NULL, COALESCE(l.away, false)
+		FROM users u LEFT JOIN LATERAL (
+			SELECT user_id, bool_and(away) AS away FROM user_sso WHERE user_id = u.id AND $1
+			  AND issuer = (SELECT value->>'issuer' FROM settings WHERE key = $2) GROUP BY user_id) l ON true
+		ORDER BY u.is_admin DESC, u.created_at`, s.host != nil, settingSSO)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +211,7 @@ func (s *Service) Users(ctx context.Context) ([]User, error) {
 	list := []User{}
 	for rows.Next() {
 		var u User
-		if err := rows.Scan(&u.ID, &u.Name, &u.IsAdmin, &u.Avatar, &u.AvatarStyle, &u.CreatedAt); err != nil {
+		if err := rows.Scan(&u.ID, &u.Name, &u.IsAdmin, &u.Avatar, &u.AvatarStyle, &u.CreatedAt, &u.Host, &u.Away); err != nil {
 			return nil, err
 		}
 		list = append(list, u)

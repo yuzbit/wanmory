@@ -209,6 +209,20 @@ func (s *Store) RemoveSource(ctx context.Context, owner, id uuid.UUID) (int, err
 	return n, nil
 }
 
+// ForgetSources 去掉 user 的全部来源和从里面导入的照片记录，原文件不动。YesNAS 里删掉了这个人时用
+func (s *Service) ForgetSources(ctx context.Context, user uuid.UUID) error {
+	list, err := s.store.ListSources(ctx, user)
+	if err != nil {
+		return err
+	}
+	for _, src := range list {
+		if _, err := s.store.RemoveSource(ctx, user, src.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *Store) finishScan(ctx context.Context, source uuid.UUID, scanErr string) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE sources SET last_scan_at = now(), last_error = $2 WHERE id = $1`, source, scanErr); err != nil {
 		log.Printf("sources: saving the scan result failed: %v", err)

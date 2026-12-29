@@ -170,7 +170,7 @@ func (s *Service) ensureHomes(ctx context.Context) {
 	if s.homeFinder == nil {
 		return
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM users ORDER BY created_at`)
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM users u WHERE NOT EXISTS (SELECT 1 FROM user_sso l WHERE l.user_id = u.id AND l.away) ORDER BY created_at`)
 	if err != nil {
 		return
 	}

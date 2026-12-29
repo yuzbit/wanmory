@@ -374,6 +374,7 @@ func (s *Service) setAvatar(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) listUsers(w http.ResponseWriter, r *http.Request) {
+	s.freshHost(r.Context())
 	list, err := s.Users(r.Context())
 	if err != nil {
 		httpx.InternalError(w, err)

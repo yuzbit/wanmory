@@ -9,6 +9,8 @@ import { type Album, fieldValues, type SmartRule, type SmartRules } from '@/lib/
 import { EMBEDDED } from '@/lib/base'
 import { cx } from '@/lib/cx'
 import {
+  type Choice,
+  CHOICES,
   defaultRule,
   FIELD_GROUPS,
   FIELDS,
@@ -125,7 +127,7 @@ function RuleRow({
         className="w-26 shrink-0"
       />
       <div className="flex min-w-0 flex-1 items-center">
-        <ValueInput rule={rule} albums={albums} onChange={onChange} />
+        <ValueInput rule={rule} albums={albums} onChange={onChange} narrow={!!onRemove} />
       </div>
       {onRemove && (
         <Tooltip label={tr('删除条件')}>
@@ -157,10 +159,12 @@ function ValueInput({
   rule,
   albums,
   onChange,
+  narrow,
 }: {
   rule: SmartRule
   albums: Album[]
   onChange: (rule: SmartRule) => void
+  narrow: boolean // 有几条条件时每行窄一些
 }) {
   const def = FIELDS[rule.field]
   const set = (patch: Partial<SmartRule>) => onChange({ ...rule, ...patch })
@@ -271,6 +275,20 @@ function ValueInput({
           onChange={(values) => set({ values, value: '' })}
           suggest={def.suggest}
           label={def.label}
+          narrow={narrow}
+        />
+      )
+    case 'person':
+    case 'tag':
+    case 'place':
+      return (
+        <TagInput
+          key={def.kind}
+          values={textValues(rule)}
+          onChange={(values) => set({ values, value: '' })}
+          choices={CHOICES[def.kind]}
+          label={def.label}
+          narrow={narrow}
         />
       )
   }
@@ -285,22 +303,27 @@ function BareSelect(props: {
   return <Select bare {...props} className="h-full min-w-0 flex-1 [&>button]:rounded-r-control" />
 }
 
-// TagInput 填多个值。框里放不下所有值，只显示前两个小标签，其余的折成「+N」；
+// TagInput 填多个值。框里放不下所有值，只显示前两个小标签（窄的时候一个），其余的折成「+N」；
 // 有下拉提示时（相机型号、镜头）列出照片里出现过的值，选中的前面打勾，点一下选上或取消，列表不收起，
-// 可以连着选好几个；方向键上下移动、回车选。也可以直接打字回车（或逗号）加一个列表里没有的值，退格删掉最后一个
+// 可以连着选好几个；方向键上下移动、回车选。也可以直接打字回车（或逗号）加一个列表里没有的值，退格删掉最后一个。
+// 给了 choices 时（人物、AI 分类、地点）只能选列表里的，打字是在列表里找
 function TagInput({
   values,
   onChange,
   suggest,
+  choices,
   label,
+  narrow,
 }: {
   values: string[]
   onChange: (values: string[]) => void
   suggest?: 'camera' | 'make' | 'lens'
+  choices?: () => Promise<Choice[]>
   label: string
+  narrow: boolean
 }) {
   const [text, setText] = useState('')
-  const [options, setOptions] = useState<string[]>([])
+  const [options, setOptions] = useState<Choice[] | null>(null)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(-1) // 键盘移到的那一项
   const box = useRef<HTMLDivElement>(null)
@@ -309,15 +332,21 @@ function TagInput({
   const position = useAnchorPosition(box, open, { minWidth: 220 })
 
   useEffect(() => {
-    if (!suggest) return
+    const load =
+      choices ?? (suggest && (() => fieldValues(suggest).then((l) => l.map((v) => ({ value: v, label: v })))))
+    if (!load) return
     let alive = true
-    fieldValues(suggest)
-      .then((l) => alive && setOptions(l))
-      .catch(console.error)
+    load().then(
+      (l) => alive && setOptions(l),
+      (e) => {
+        console.error(e)
+        if (alive) setOptions([])
+      },
+    )
     return () => {
       alive = false
     }
-  }, [suggest])
+  }, [suggest, choices])
 
   // 点输入框和下拉列表以外的地方、按 Esc 收起（列表放在 body 下，要两个都算「里面」）
   useEffect(() => {
@@ -343,6 +372,7 @@ function TagInput({
   const toggle = (v: string) =>
     onChange(has(v) ? values.filter((x) => x.toLowerCase() !== v.toLowerCase()) : [...values, v])
   const addText = (v: string) => {
+    if (choices) return // 只能选列表里的
     const t = v.trim()
     if (t && !has(t)) onChange([...values, t])
     setText('')
@@ -354,10 +384,18 @@ function TagInput({
 
   // 列表：自己打的、列表里没有的值放最前面（也打着勾，点一下可以取消），后面是照片里出现过的值
   const q = text.trim().toLowerCase()
-  const items = [...values.filter((v) => !options.some((o) => o.toLowerCase() === v.toLowerCase())), ...options].filter(
-    (o) => !q || o.toLowerCase().includes(q),
+  const known = options ?? []
+  // 列表里没有了的（例如人物的照片都删了）写「找不到了」，还在读列表时先空着
+  const named = (v: string): Choice =>
+    known.find((o) => o.value.toLowerCase() === v.toLowerCase()) ?? {
+      value: v,
+      label: !choices ? v : options ? tr('找不到了') : '…',
+    }
+  const items = [...values.map(named).filter((c) => !known.includes(c)), ...known].filter(
+    (o) => !q || o.label.toLowerCase().includes(q) || !!o.hint?.toLowerCase().includes(q),
   )
-  const shownChips = values.slice(0, 2)
+  const listed = !!(suggest || choices)
+  const shownChips = values.slice(0, narrow ? 1 : 2)
   const more = values.length - shownChips.length
 
   return (
@@ -370,12 +408,12 @@ function TagInput({
       }}
     >
       {shownChips.map((v) => (
-        <Tooltip key={v} label={v}>
+        <Tooltip key={v} label={[named(v).label, choices && named(v).hint].filter(Boolean).join(' · ')}>
           <span className="flex max-w-33 min-w-0 shrink items-center gap-0.5 rounded-item bg-accent-soft py-0.5 pr-0.5 pl-2 text-caption font-medium text-accent">
-            <span className="truncate">{v}</span>
+            <span className="truncate">{named(v).label}</span>
             <button
               type="button"
-              aria-label={tr('去掉 {v}', { v })}
+              aria-label={tr('去掉 {v}', { v: named(v).label })}
               onClick={(e) => {
                 e.stopPropagation()
                 toggle(v)
@@ -388,7 +426,12 @@ function TagInput({
         </Tooltip>
       ))}
       {more > 0 && (
-        <Tooltip label={values.slice(2).join(tr('、'))}>
+        <Tooltip
+          label={values
+            .slice(shownChips.length)
+            .map((v) => named(v).label)
+            .join(tr('、'))}
+        >
           <span className="shrink-0 rounded-item bg-line/70 px-1.5 py-0.5 text-caption font-medium text-fg/80 tabular-nums">
             +{more}
           </span>
@@ -412,17 +455,29 @@ function TagInput({
             setActive((i) => (items.length ? (i + step + items.length) % items.length : -1))
           } else if (e.key === 'Enter') {
             e.preventDefault() // 不提交整个对话框
-            if (open && active >= 0 && items[active]) toggle(items[active])
+            if (open && active >= 0 && items[active]) toggle(items[active].value)
+            else if (choices && q && items.length) toggle(items[0].value)
             else commit()
           } else if (e.key === 'Backspace' && !text && values.length) onChange(values.slice(0, -1))
         }}
         onFocus={() => setOpen(true)}
-        onBlur={commit}
-        placeholder={values.length ? '' : suggest ? tr('输入或从列表里选，可以选多个') : tr('输入后回车，可以填多个')}
+        onBlur={() => (choices ? setText('') : commit())}
+        placeholder={
+          values.length
+            ? ''
+            : choices
+              ? tr('从列表里选，可以选多个')
+              : suggest
+                ? tr('输入或从列表里选，可以选多个')
+                : tr('输入后回车，可以填多个')
+        }
         aria-label={label}
-        className="h-full min-w-12 flex-1 bg-transparent px-1 text-body outline-none placeholder:text-muted"
+        className={cx(
+          'h-full flex-1 bg-transparent text-body outline-none placeholder:text-muted',
+          narrow && values.length > 0 && !text ? 'min-w-2' : 'min-w-12 px-1',
+        )}
       />
-      {suggest && (
+      {listed && (
         <button
           type="button"
           tabIndex={-1}
@@ -437,8 +492,8 @@ function TagInput({
         </button>
       )}
       {open &&
-        suggest &&
-        items.length > 0 &&
+        listed &&
+        (items.length > 0 || (choices && options)) &&
         position &&
         // 放到 body 下、按输入框的位置固定定位：列表可以伸出对话框，对话框不会因此出现滚动条
         createPortal(
@@ -453,17 +508,20 @@ function TagInput({
               EMBEDDED && 'space-y-1',
             )}
           >
+            {items.length === 0 && (
+              <p className="px-3 py-2 text-caption text-muted">{q ? tr('没有找到') : tr('还没有可以选的')}</p>
+            )}
             {items.map((o, i) => {
-              const checked = has(o)
+              const checked = has(o.value)
               return (
                 <button
-                  key={o}
+                  key={o.value}
                   type="button"
                   role="option"
                   aria-selected={checked}
                   onMouseDown={(e) => e.preventDefault()} // 不让输入框失焦，免得没打完的字先被加成标签
                   onMouseEnter={() => setActive(i)}
-                  onClick={() => toggle(o)}
+                  onClick={() => toggle(o.value)}
                   className={cx(
                     menuItemClass,
                     EMBEDDED
@@ -476,7 +534,9 @@ function TagInput({
                       {checked && <Check className="size-4 text-accent" strokeWidth={2.6} />}
                     </span>
                   )}
-                  <span className={cx('min-w-0 flex-1 truncate', checked && 'font-medium')}>{o}</span>
+                  {o.face && <img src={o.face} alt="" className="size-6 shrink-0 rounded-full bg-line object-cover" />}
+                  <span className={cx('min-w-0 flex-1 truncate', checked && 'font-medium')}>{o.label}</span>
+                  {o.hint && <span className="max-w-32 shrink-0 truncate text-caption text-muted">{o.hint}</span>}
                 </button>
               )
             })}

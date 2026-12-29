@@ -25,6 +25,8 @@ export default function AccountSettings() {
   const logins = useLoginEvents(user.is_admin && tab === 'logins')
   const showLogins = tab === 'logins' && user.is_admin
 
+  const hosted = !!members?.some((m) => m.host) // 装在 YesNAS 里，成员在那里管
+
   const load = useCallback(() => {
     void listUsers().then(setMembers)
   }, [])
@@ -52,12 +54,15 @@ export default function AccountSettings() {
         description={
           // 标题是分段按钮，比文字标题高，说明和它多隔开一点
           <span className={cx('block', user.is_admin && 'mt-2')}>
-            {showLogins ? t('位置按 IP 估算，保留最近半年。') : t('每位成员使用独立账号登录，隐藏的照片仅本人可见。')}
+            {showLogins ? t('位置按 IP 估算，保留最近半年。') : hosted
+                ? t('成员跟着 YesNAS 的用户走：在那里给谁开了相册，谁就在这里；删掉用户，这里也会删掉。')
+                : t('每位成员使用独立账号登录，隐藏的照片仅本人可见。')}
           </span>
         }
         action={
           user.is_admin &&
-          !showLogins && (
+          !showLogins &&
+          !hosted && (
             <Button primary onClick={() => setDialog({ kind: 'add' })}>
               <Plus className="size-4" strokeWidth={2} />
               {t('添加成员')}
@@ -88,9 +93,12 @@ export default function AccountSettings() {
                     {m.name}
                     {m.id === user.id && <span className="ml-1.5 text-caption text-muted">{t('（你）')}</span>}
                   </div>
-                  <div className="text-caption text-muted">{m.is_admin ? t('管理员') : t('成员')}</div>
+                  <div className="text-caption text-muted">
+                    {m.is_admin ? t('管理员') : t('成员')}
+                    {m.away && ` · ${t('现在不能用相册')}`}
+                  </div>
                 </div>
-                {user.is_admin && m.id !== user.id && (
+                {user.is_admin && m.id !== user.id && !m.host && (
                   <>
                     <Button onClick={() => setDialog({ kind: 'reset', target: m })}>{t('重置密码')}</Button>
                     <Button

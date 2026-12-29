@@ -18,6 +18,7 @@ import (
 	"github.com/wanmory/wanmory/server/internal/ai"
 	"github.com/wanmory/wanmory/server/internal/auth"
 	"github.com/wanmory/wanmory/server/internal/db"
+	"github.com/wanmory/wanmory/server/internal/geo"
 	"github.com/wanmory/wanmory/server/internal/httpx"
 )
 
@@ -901,6 +902,46 @@ func (s *Service) fieldValues(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		list = append(list, v)
+	}
+	httpx.JSON(w, http.StatusOK, list)
+}
+
+// placeValues：GET /api/albums/places，看得到的照片都在哪些城市拍的，照片多的在前。智能相册选「地点」时用
+func (s *Service) placeValues(w http.ResponseWriter, r *http.Request) {
+	rows, err := s.db.QueryContext(r.Context(), `
+		SELECT g.city, max(g.city_en), COALESCE(g.state, ''), max(g.state_en), COALESCE(g.country, ''), max(g.country_code), sum(a.n)
+		FROM (SELECT `+geo.KeyExpr+` AS key, count(*) AS n FROM assets
+		      WHERE latitude IS NOT NULL AND longitude IS NOT NULL AND `+scopeConditions[ScopeNormal]+` AND `+db.Visible("assets", "$1")+`
+		      GROUP BY 1) a
+		JOIN geo_places g ON g.key = a.key AND g.city <> '' AND COALESCE(g.country_code, g.country, '') <> ''
+		GROUP BY g.city, COALESCE(g.state, ''), COALESCE(g.country, ''), COALESCE(g.country_code, '') ORDER BY 7 DESC, 1 LIMIT 2000`,
+		auth.UserID(r.Context()))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+	type place struct {
+		City        string  `json:"city"`
+		CityEn      *string `json:"city_en"`
+		State       string  `json:"state"`
+		StateEn     *string `json:"state_en"`
+		Country     string  `json:"country"`
+		CountryCode *string `json:"country_code"`
+		Count       int     `json:"count"`
+	}
+	list := []place{}
+	for rows.Next() {
+		var p place
+		if err := rows.Scan(&p.City, &p.CityEn, &p.State, &p.StateEn, &p.Country, &p.CountryCode, &p.Count); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		list = append(list, p)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	httpx.JSON(w, http.StatusOK, list)
 }

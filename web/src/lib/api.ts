@@ -492,6 +492,9 @@ export interface User {
   // 另外两种头像，比 avatar 优先：'cartoon:fox' 卡通头像，'file:<时间>' 上传裁好的图片；空字符串是没有
   avatar_style?: string
   created_at: string
+  // host：跟着 YesNAS 的账号来的，在 YesNAS 里加、删、改名；away：他现在不能用相册（没给权限、账号停用）。只在成员列表里有
+  host?: boolean
+  away?: boolean
   locale?: string // 自己选的界面语言（只在自己登录的回答里有）；没有是跟着浏览器
 }
 // guest：访客模式开着（没登录也能只读浏览共享的照片，见 server/internal/auth 的 guestPaths）
@@ -922,6 +925,8 @@ export const previewSmart = (rules: SmartRules) =>
   send<{ count: number }>('POST', withBase('/api/albums/preview'), rules).then((r) => r.count)
 // 照片里出现过的相机型号、品牌、镜头，填条件时下拉提示
 export const fieldValues = (field: 'camera' | 'make' | 'lens') => getJSON<string[]>(`${BASE}/api/albums/values?field=${field}`)
+// placeValues 是照片都在哪些城市拍的，多的在前（智能相册选「地点」时用）
+export const placeValues = () => getJSON<(GeoPlace & { count: number })[]>(`${BASE}/api/albums/places`)
 // synced：按条件自动同步的智能相册，照片不能手动加减
 export const isSynced = (a: Album) => a.kind === 'smart' && a.auto_sync
 export const deleteAlbum = (id: string) => send<void>('DELETE', `${BASE}/api/albums/${id}`)

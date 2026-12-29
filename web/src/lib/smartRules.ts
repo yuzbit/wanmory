@@ -1,9 +1,10 @@
 // 智能相册的条件：有哪些字段，每种字段能怎么比较，值怎么填。和后端 internal/assets/smart.go 对应。
 
-import type { SmartRule } from './api'
+import { faceThumbUrl, listPeople, localGeo, placeValues, type SmartRule } from './api'
+import { CATEGORIES, personName } from './views'
 import { t } from '@/i18n'
 
-type FieldKind = 'date' | 'text' | 'number' | 'rating' | 'photo' | 'flash' | 'album'
+type FieldKind = 'date' | 'text' | 'number' | 'rating' | 'photo' | 'flash' | 'album' | 'person' | 'tag' | 'place'
 
 interface FieldDef {
   key: string
@@ -19,6 +20,10 @@ interface FieldDef {
 export const FIELD_GROUPS: FieldDef[][] = [
   [
     { key: 'album', label: t('相册'), kind: 'album' },
+    { key: 'person', label: t('人物'), kind: 'person' },
+    { key: 'tag', label: t('AI 分类'), kind: 'tag' },
+    { key: 'place', label: t('地点'), kind: 'place' },
+    { key: 'text', label: t('图中文字'), kind: 'text' },
     { key: 'taken', label: t('拍摄日期'), kind: 'date' },
     { key: 'added', label: t('添加日期'), kind: 'date' },
     { key: 'filename', label: t('文件名'), kind: 'text' },
@@ -83,7 +88,67 @@ export const OPS: Record<FieldKind, [op: string, label: string][]> = {
     ['is', t('是')],
     ['is_not', t('不是')],
   ],
+  person: [
+    ['is', t('有')],
+    ['all', t('同时有')],
+    ['is_not', t('没有')],
+  ],
+  tag: [
+    ['is', t('是')],
+    ['is_not', t('不是')],
+  ],
+  place: [
+    ['is', t('是')],
+    ['is_not', t('不是')],
+  ],
 }
+
+// Choice 是只能从列表里选的一个值：人物、AI 分类、地点。hint 是后面的小字，face 是人物的脸
+export interface Choice {
+  value: string
+  label: string
+  hint?: string
+  face?: string
+}
+
+// CHOICES 是这几种字段的选项从哪来
+export const CHOICES: Partial<Record<FieldKind, () => Promise<Choice[]>>> = {
+  person: async () =>
+    (await listPeople()).map((p) => ({
+      value: p.id,
+      label: personName(p),
+      hint: t('{n} 张', { n: p.assets }),
+      face: p.cover ? faceThumbUrl(p.cover) : undefined,
+    })),
+  tag: async () => CATEGORIES.map((c) => ({ value: c.key, label: c.label })),
+  place: placeChoices,
+}
+
+// placeChoices 把城市归到国家、省州下面，三级都能选。值是「国家|省州|城市」，和后端的 parsePlace 对应
+async function placeChoices(): Promise<Choice[]> {
+  const levels: Map<string, Choice & { n: number }>[] = [new Map(), new Map(), new Map()]
+  for (const p of await placeValues()) {
+    const name = localGeo(p)
+    const country = p.country_code || p.country
+    if (!country) continue
+    const add = (level: number, value: string, label: string, hint?: string) => {
+      const had = levels[level].get(value)
+      if (had) had.n += p.count
+      else levels[level].set(value, { value, label, hint, n: p.count })
+    }
+    const nation = name.country ?? country
+    add(0, country, nation)
+    // 直辖市这种省和市同名的（上海市、上海）只留城市
+    const own = !!p.state && p.state.replace(/市$/, '') === p.city
+    if (p.state && !own) add(1, `${country}|${p.state}`, name.state ?? p.state, nation)
+    const state = p.state && !own ? name.state : undefined
+    add(2, `${country}|${p.state ?? ''}|${p.city}`, name.city, [state, nation].filter(Boolean).join(' · '))
+  }
+  return levels.flatMap((m) => [...m.values()].sort((a, b) => b.n - a.n))
+}
+
+// multi：填的是一串值（values）的字段
+const multi = (rule: SmartRule) => FIELDS[rule.field].kind === 'text' || !!CHOICES[FIELDS[rule.field].kind]
 
 export const PHOTO_TYPES: [value: string, label: string][] = [
   ['favorite', t('收藏')],
@@ -139,6 +204,9 @@ export function defaultRule(field: string, op?: string, albums: { id: string }[]
       rule.value = albums[0]?.id ?? ''
       break
     case 'text':
+    case 'person':
+    case 'tag':
+    case 'place':
       rule.values = []
       break
   }
@@ -154,7 +222,7 @@ export const needsValue = (rule: SmartRule) => rule.op !== 'empty' && rule.op !=
 // complete 判断条件填完整了没有，没填完整时不去服务器预览数量
 export function complete(rule: SmartRule): boolean {
   if (!needsValue(rule)) return true
-  if (FIELDS[rule.field].kind === 'text') return textValues(rule).some((v) => v.trim())
+  if (multi(rule)) return textValues(rule).some((v) => v.trim())
   if (!rule.value.trim()) return false
   return rule.op !== 'in_range' || !!rule.value2
 }

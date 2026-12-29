@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react'
 import { CheckMark } from '@/components/ui/Checkbox'
 import UserAvatar from '@/components/ui/UserAvatar'
 import { listUsers, type Sharing, type User } from '@/lib/api'
+import { EMBEDDED } from '@/lib/base'
 import { cx } from '@/lib/cx'
 import { useCurrentUser } from '@/lib/session'
 import { t } from '@/i18n'
@@ -21,7 +22,9 @@ export default function SharingPicker({
   privateExtra?: ReactNode
 }) {
   const { user } = useCurrentUser()
-  const [others, setOthers] = useState<User[]>([])
+  const [all, setOthers] = useState<User[]>([])
+  // 现在不能用相册的人不列出来，除非已经选了他（可以取消）
+  const others = all.filter((u) => !u.away || value.members.includes(u.id))
   useEffect(() => {
     let alive = true
     listUsers().then(
@@ -72,7 +75,11 @@ export default function SharingPicker({
         ) : mode === 'all' ? (
           <p className="text-caption leading-relaxed text-muted">
             {others.length === 0
-              ? t('所有成员都能查看和添加照片。还没有其他成员，可以在「系统设置」里添加。')
+              ? EMBEDDED
+                ? t(
+                    '所有成员都能查看和添加照片。还没有其他成员，在 YesNAS 的「用户」里给谁开了相册，谁就会出现在这里。',
+                  )
+                : t('所有成员都能查看和添加照片。还没有其他成员，可以在「系统设置」里添加。')
               : t('所有成员都能查看和添加照片，包括以后新加的。')}
           </p>
         ) : (

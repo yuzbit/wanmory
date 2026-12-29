@@ -259,6 +259,10 @@ func run(ctx context.Context) error {
 		}
 	}
 	authService.SetAvatarDir(filepath.Join(cfg.DataDir, "avatars"))
+	if hostURL, token := os.Getenv("WANMORY_HOST_URL"), os.Getenv("WANMORY_IMPORT_TOKEN"); hostURL != "" && token != "" {
+		authService.SetHostMembers(hostURL, token, assetService.ForgetSources)
+		go authService.RunHostMembers(ctx) // 成员跟着 YesNAS 的账号走（auth/hostmembers.go）
+	}
 	authService.SetGuest(func(ctx context.Context) bool { // 访客模式：没登录也能只读浏览共享的照片
 		v, err := settings.GetOr(ctx, settingsStore, auth.SettingGuest, "off")
 		return err == nil && v == "on"

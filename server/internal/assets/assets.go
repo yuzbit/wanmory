@@ -91,6 +91,7 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/albums", s.createAlbum)
 	mux.HandleFunc("POST /api/albums/preview", s.previewSmart)
 	mux.HandleFunc("GET /api/albums/values", s.fieldValues)
+	mux.HandleFunc("GET /api/albums/places", s.placeValues)
 	mux.HandleFunc("PATCH /api/albums/{id}", s.updateAlbum)
 	mux.HandleFunc("DELETE /api/albums/{id}", s.deleteAlbum)
 	mux.HandleFunc("PUT /api/albums/{id}/cover", s.setAlbumCover)

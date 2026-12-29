@@ -380,6 +380,16 @@ func (s *Service) mergePeople(w http.ResponseWriter, r *http.Request) {
 			`DELETE FROM people WHERE id = ANY($1::uuid[]) AND id <> $2`, ids, req.Into); err != nil {
 			return err
 		}
+		// 智能相册的条件里选了被合并的人：改成合并到的人（ID 是唯一的，直接在条件的文字里换）
+		for _, id := range ids {
+			if id == req.Into.String() {
+				continue
+			}
+			if _, err := tx.ExecContext(r.Context(), `UPDATE albums SET rules = replace(rules::text, $1, $2)::jsonb
+				WHERE rules IS NOT NULL AND strpos(rules::text, $1) > 0`, id, req.Into.String()); err != nil {
+				return err
+			}
+		}
 		if req.Name != nil {
 			_, err := tx.ExecContext(r.Context(), `UPDATE people SET name = $2, updated_at = now() WHERE id = $1`,
 				req.Into, strings.TrimSpace(*req.Name))

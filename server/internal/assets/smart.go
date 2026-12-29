@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/wanmory/wanmory/server/internal/geo"
 )
 
 // 智能相册：按条件筛选照片，像 macOS「照片」的智能相簿。条件存在 albums.rules 里（JSON），
@@ -64,6 +66,9 @@ const (
 	kindFlag                    // 照片类型、闪光灯：是、不是
 	kindAlbum                   // 在不在某个相册里：是、不是
 	kindRating                  // 星级：是、不是、高于、低于
+	kindPerson                  // 人物：有（任一个）、同时有、没有；值是人物 ID，可以几个
+	kindTag                     // AI 分类：是、不是；可以几个
+	kindPlace                   // 拍摄地点：是、不是；可以几个，写法见 parsePlace
 )
 
 // numeric 把 EXIF 里的数字字符串转成数字，不是数字时为空（不会因为一张照片的怪数据让整个查询报错）
@@ -90,6 +95,10 @@ var smartFields = map[string]struct {
 	"photo":    {kindFlag, ""},
 	"album":    {kindAlbum, ""},
 	"rating":   {kindRating, "rating"},
+	"person":   {kindPerson, ""},
+	"tag":      {kindTag, ""},
+	"place":    {kindPlace, ""},
+	"text":     {kindText, `ocr_text`}, // 照片里认出来的字
 }
 
 // photoFlags 是「照片 是 …」可以选的类型
@@ -100,6 +109,19 @@ var photoFlags = map[string]string{
 	"screenshot": `(original_path ILIKE '%screenshot%' OR original_path ILIKE '%截屏%' OR original_path ILIKE '%屏幕快照%' OR exif->>'UserComment' = 'Screenshot')`,
 	"gps":        `latitude IS NOT NULL`,
 	"panorama":   `(width IS NOT NULL AND height IS NOT NULL AND width >= 2 * height)`,
+}
+
+// smartTags 是「AI 分类 是 …」可以选的，键和 clip 包、网页的 CATEGORIES 一样
+var smartTags = map[string]bool{"scenery": true, "food": true, "pet": true, "plant": true, "screenshot": true, "document": true, "id": true}
+
+// parsePlace 读一个地点：「国家」「国家|省州」或者「国家|省州|城市」，国家是代码（cn）或者还没有代码时的名字，
+// 省州、城市是 geo_places 里存的名字，没有省州的城市中间空着（cz||布拉格）
+func parsePlace(v string) ([]string, error) {
+	parts := strings.Split(v, "|")
+	if len(parts) > 3 || parts[0] == "" || len(parts) > 1 && parts[len(parts)-1] == "" || len(v) > 300 {
+		return nil, fmt.Errorf("地点格式不对: %q", v)
+	}
+	return parts, nil
 }
 
 // flashFired：EXIF 的 Flash 是一组位，最低位是「闪光灯闪了」
@@ -277,6 +299,56 @@ func (rule Rule) sql(args *[]any, tz string) (string, error) {
 			return "COALESCE(" + cond + ", false)", nil
 		case "is_not":
 			return negate(cond), nil
+		}
+		return bad()
+
+	case kindPerson, kindTag, kindPlace:
+		values := rule.textValues()
+		if len(values) == 0 {
+			return "", errors.New("要选至少一个")
+		}
+		if len(values) > maxValues {
+			return "", fmt.Errorf("一条条件最多填 %d 个值", maxValues)
+		}
+		parts := make([]string, len(values))
+		for i, v := range values {
+			switch field.kind {
+			case kindPerson:
+				id, err := uuid.Parse(v)
+				if err != nil {
+					return "", errors.New("要选一个人物")
+				}
+				parts[i] = fmt.Sprintf(`id IN (SELECT asset_id FROM faces WHERE person_id = %s)`, arg(id))
+			case kindTag:
+				if !smartTags[v] {
+					return "", fmt.Errorf("不认识的分类: %s", v)
+				}
+				n := arg(v)
+				parts[i] = fmt.Sprintf(`(%[1]s = ANY(tags) OR %[1]s = ANY(manual_tags))`, n)
+			case kindPlace:
+				p, err := parsePlace(v)
+				if err != nil {
+					return "", err
+				}
+				country := arg(p[0])
+				where := fmt.Sprintf(`(g.country_code = %[1]s OR g.country = %[1]s)`, country)
+				if len(p) > 1 {
+					where += fmt.Sprintf(` AND COALESCE(g.state, '') = %s`, arg(p[1]))
+				}
+				if len(p) > 2 {
+					where += fmt.Sprintf(` AND g.city = %s`, arg(p[2]))
+				}
+				parts[i] = geo.KeyExpr + ` IN (SELECT g.key FROM geo_places g WHERE ` + where + `)`
+			}
+		}
+		any, all := "("+strings.Join(parts, " OR ")+")", "("+strings.Join(parts, " AND ")+")"
+		switch {
+		case rule.Op == "is":
+			return "COALESCE(" + any + ", false)", nil
+		case rule.Op == "is_not":
+			return negate(any), nil
+		case rule.Op == "all" && field.kind == kindPerson:
+			return all, nil
 		}
 		return bad()
 

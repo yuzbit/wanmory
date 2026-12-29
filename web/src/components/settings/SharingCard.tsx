@@ -46,7 +46,9 @@ export default function SharingCard() {
   }
 
   const from = others.filter((u) => sharing?.library_from.includes(u.id)).map((u) => u.name)
-  if (others.length === 0) return null
+  // 现在不能用相册的人不列出来，除非已经共享给他了（可以取消）
+  const shown = others.filter((u) => !u.away || sharing?.library_to.includes(u.id))
+  if (shown.length === 0 && from.length === 0) return null
   return (
     <SettingsCard
       title={t('共享我的图库')}
@@ -56,7 +58,7 @@ export default function SharingCard() {
       footer={from.length > 0 ? t('{names} 把图库共享给了你', { names: from.join('、') }) : null}
     >
       <div className="flex flex-wrap gap-x-6 gap-y-3">
-        {others.map((u) => {
+        {shown.map((u) => {
           const on = !!sharing?.library_to.includes(u.id)
           return (
             <button

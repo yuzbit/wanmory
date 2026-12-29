@@ -4,8 +4,8 @@ import { CheckMark } from '@/components/ui/Checkbox'
 import DialogButton from '@/components/ui/DialogButton'
 import Modal, { DialogActions } from '@/components/ui/Modal'
 import UserAvatar from '@/components/ui/UserAvatar'
-import { useMembers } from '@/hooks/useMembers'
-import { type Asset, assetShares, shareWithMembers, unshareFromMembers } from '@/lib/api'
+import { type Asset, assetShares, listUsers, shareWithMembers, unshareFromMembers, type User } from '@/lib/api'
+import { EMBEDDED } from '@/lib/base'
 import { cx } from '@/lib/cx'
 import { showAlert, showError } from '@/lib/dialog'
 import { useCurrentUser } from '@/lib/session'
@@ -16,8 +16,17 @@ import { t } from '@/i18n'
 // 打开时按现在的分享情况打勾：选中的都分享给了他是勾，只分享了一部分是横线（不动它就保持原样）
 export default function ShareDialog({ assets, onClose }: { assets: Asset[]; onClose: () => void }) {
   const { user } = useCurrentUser()
-  const members = useMembers()
-  const others = useMemo(() => [...members.values()].filter((m) => m.id !== user.id), [members, user.id])
+  const [members, setMembers] = useState<User[]>([])
+  useEffect(() => {
+    let alive = true
+    listUsers().then(
+      (l) => alive && setMembers(l),
+      () => {},
+    )
+    return () => {
+      alive = false
+    }
+  }, [])
   // 用 ID 拼成的字符串当依赖：选中的照片没变时不会因为父组件重新渲染而再问一遍服务器
   const mineKey = assets
     .filter((a) => a.uploaded_by === user.id)
@@ -28,6 +37,8 @@ export default function ShareDialog({ assets, onClose }: { assets: Asset[]; onCl
 
   // before：打开时每个人分享了其中几张；chosen：现在的选择，true 全部、false 不分享、undefined 保持原样（一部分）
   const [before, setBefore] = useState<Record<string, number> | null>(null)
+  // 现在不能用相册的人不列出来，除非已经分享给他了（可以收回）
+  const others = members.filter((m) => m.id !== user.id && (!m.away || !!before?.[m.id]))
   const [chosen, setChosen] = useState<Record<string, boolean | undefined>>({})
   const [saving, setSaving] = useState(false)
   const close = useRef(onClose)
@@ -81,7 +92,11 @@ export default function ShareDialog({ assets, onClose }: { assets: Asset[]; onCl
           {t('只能分享你自己上传的照片。选中的都是别人分享给你的。')}
         </p>
       ) : others.length === 0 ? (
-        <p className="text-body leading-relaxed text-muted">{t('还没有其他成员，可以在「系统设置」里添加。')}</p>
+        <p className="text-body leading-relaxed text-muted">
+          {EMBEDDED
+            ? t('还没有其他成员。在 YesNAS 的「用户」里给谁开了相册，谁就会出现在这里。')
+            : t('还没有其他成员，可以在「系统设置」里添加。')}
+        </p>
       ) : (
         <>
           <p className="mb-3 text-caption leading-relaxed text-muted">
