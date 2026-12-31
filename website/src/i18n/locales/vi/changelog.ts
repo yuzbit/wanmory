@@ -3,6 +3,12 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.8': [
+    "Trong album thông minh được chia sẻ với bạn, ảnh phù hợp của chính bạn có thể tự động được thêm vào; khi tắt, ảnh sẽ rời album. Chủ album có thể mời thành viên và xem ai đã tham gia, từ chối hoặc dừng",
+    "Xóa hoặc gỡ ảnh và album người khác chia sẻ với bạn chỉ làm chúng biến mất ở phía bạn",
+    "Mục yêu thích và xếp hạng nay là của riêng từng người; chỉ chủ ảnh mới đổi được ngày, địa điểm và mô tả",
+    "Ảnh trong thư mục không còn được chia sẻ với bạn vẫn nằm trong thư viện; nay chúng biến mất và trở lại khi được chia sẻ lại",
+  ],
   'v0.7.7': [
     "Người được chia sẻ album thông minh tự động đồng bộ không mở được ảnh trong đó: ảnh thu nhỏ không tải được, ảnh cũng không có trong thư viện của họ và ứng dụng di động",
   ],

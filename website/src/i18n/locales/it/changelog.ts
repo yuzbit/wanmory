@@ -3,6 +3,12 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.8': [
+    "In un album intelligente condiviso con te, le tue foto corrispondenti possono essere aggiunte automaticamente; disattivando l'opzione escono dall'album. Il proprietario può invitare i membri e vedere chi partecipa, ha rifiutato o ha smesso",
+    "Se elimini o rimuovi foto e album che altri condividono con te, spariscono solo per te",
+    "Preferiti e valutazioni ora sono personali; solo il proprietario di una foto ne cambia data, luogo e descrizione",
+    "Le foto di una cartella non più condivisa con te restavano nella tua libreria; ora spariscono e tornano quando viene condivisa di nuovo",
+  ],
   'v0.7.7': [
     "Le foto di un album intelligente sincronizzato automaticamente non si aprivano per le persone con cui era condiviso: le miniature non si caricavano e le foto mancavano nella loro libreria e nell’app",
   ],

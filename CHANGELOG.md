@@ -4,6 +4,13 @@ Each version's section becomes the notes of its GitHub Release, which Settings �
 Newest first; headings look like `## v0.5.1 — 2026-11-17`. Fixes start with `Fix: `.
 Translations live in `website/src/i18n/locales/<lang>/changelog.ts`, one string per bullet in the same order.
 
+## v0.7.8 — 2026-12-31
+
+- In a smart album someone shares with you, your own matching photos can be added automatically; turn it off and they leave the album. The owner can invite members, and sees who joined, declined or stopped
+- Deleting or removing photos and albums that others share with you only makes them disappear for you
+- Favorites and ratings are now each person's own; only the owner of a photo changes its date, place and caption
+- Fix: Photos from a folder that is no longer shared with you stayed in your library; now they disappear, and come back when it is shared again
+
 ## v0.7.7 — 2026-12-29
 
 - Fix: Photos in an automatically synced smart album couldn't be opened by the people it was shared with: thumbnails failed to load and the photos were missing from their library and the mobile app

@@ -3,6 +3,12 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.8': [
+    "In einem intelligenten Album, das jemand mit dir teilt, kannst du deine eigenen passenden Fotos automatisch hinzufügen lassen; beim Ausschalten verlassen sie das Album wieder. Der Besitzer kann Mitglieder dazu einladen und sieht, wer dabei ist, abgelehnt oder aufgehört hat",
+    "Wenn du Fotos oder Alben löschst oder entfernst, die andere mit dir teilen, verschwinden sie nur bei dir",
+    "Favoriten und Bewertungen gehören jetzt jeder Person selbst; Datum, Ort und Beschreibung ändert nur der Besitzer des Fotos",
+    "Fotos aus einem Ordner, der nicht mehr mit dir geteilt wird, blieben in deiner Mediathek; jetzt verschwinden sie und kommen zurück, wenn er wieder geteilt wird",
+  ],
   'v0.7.7': [
     "Fotos in einem automatisch synchronisierten intelligenten Album ließen sich von den Personen, mit denen es geteilt war, nicht öffnen: Vorschaubilder wurden nicht geladen, und die Fotos fehlten in ihrer Mediathek und in der App",
   ],

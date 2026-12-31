@@ -3,6 +3,12 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.8': [
+    "Em um álbum inteligente compartilhado com você, suas próprias fotos que combinam podem ser adicionadas automaticamente; ao desativar, elas saem do álbum. O dono pode convidar os membros e ver quem entrou, recusou ou parou",
+    "Excluir ou remover fotos e álbuns que outros compartilham com você só os faz sumir para você",
+    "Favoritos e avaliações agora são de cada pessoa; só o dono de uma foto altera a data, o local e a descrição",
+    "Fotos de uma pasta que não é mais compartilhada com você continuavam na sua biblioteca; agora elas somem e voltam quando ela é compartilhada de novo",
+  ],
   'v0.7.7': [
     "As pessoas com quem um álbum inteligente sincronizado automaticamente era compartilhado não conseguiam abrir as fotos: as miniaturas não carregavam e as fotos não apareciam na biblioteca delas nem no aplicativo",
   ],

@@ -3,6 +3,12 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.8': [
+    "Dans un album intelligent partagé avec vous, vos propres photos correspondantes peuvent être ajoutées automatiquement ; si vous désactivez l'option, elles quittent l'album. Le propriétaire peut inviter les membres et voir qui participe, a refusé ou a arrêté",
+    "Supprimer ou retirer des photos et albums que d'autres partagent avec vous ne les fait disparaître que chez vous",
+    "Les favoris et les notes sont désormais propres à chaque personne ; seul le propriétaire d'une photo modifie sa date, son lieu et sa légende",
+    "Les photos d'un dossier qui n'est plus partagé avec vous restaient dans votre photothèque ; elles disparaissent désormais et reviennent s'il est de nouveau partagé",
+  ],
   'v0.7.7': [
     "Les photos d’un album intelligent synchronisé automatiquement ne pouvaient pas être ouvertes par les personnes avec qui il était partagé : les miniatures ne se chargeaient pas et les photos manquaient dans leur bibliothèque et dans l’application mobile",
   ],
