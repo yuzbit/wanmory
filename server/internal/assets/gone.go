@@ -76,6 +76,23 @@ func (g *goneState) since(t time.Time) (ids []uuid.UUID, more bool) {
 	return ids, g.dropped.After(t)
 }
 
+// hid 告诉正开着的网页，这个来源里的照片现在不给看了
+func (g *goneState) hid(ctx context.Context, s *Store, source uuid.UUID) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM assets WHERE source_id = $1 AND deleted_at IS NULL LIMIT $2`, source, goneKept+1)
+	if err != nil {
+		return // 只是网页要重新打开才看得出来
+	}
+	defer rows.Close()
+	var ids []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	g.remember(ids, time.Now())
+}
+
 // saw 记下一次扫描看到的文件夹
 func (g *goneState) saw(source uuid.UUID, dirs map[string]time.Time) {
 	g.mu.Lock()

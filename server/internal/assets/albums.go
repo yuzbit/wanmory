@@ -29,11 +29,12 @@ var (
 	ErrAlbumNotOwner = errors.New("只有建这个相册的人能改它")
 )
 
-// albumVisible 是「user（参数 $n）看得到相册 al」的条件：自己建的；或者共享的，而且没限定成员（全家都能看）或限定的成员里有他
+// albumVisible 是「user（参数 $n）看得到相册 al」的条件：自己建的；或者共享的，而且没限定成员（全家都能看）或限定的成员里有他，他也没有把它从自己这里删掉
 func albumVisible(u string) string {
 	return `(al.owner_id = ` + u + ` OR (NOT al.private AND (
 		NOT EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id) OR
-		EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id AND m.user_id = ` + u + `))))`
+		EXISTS (SELECT 1 FROM album_members m WHERE m.album_id = al.id AND m.user_id = ` + u + `))
+		AND NOT EXISTS (SELECT 1 FROM album_left f WHERE f.album_id = al.id AND f.user_id = ` + u + `)))`
 }
 
 const maxAlbumName = 100 // 相册名最多多少个字
@@ -56,11 +57,47 @@ type Album struct {
 	Cover     *uuid.UUID  `json:"cover"`                // 封面：用户选的那张；没选（或选的不在了）时是相册里最新一张有缩略图的照片，都没有时为空
 	CoverBlur string      `json:"cover_blur,omitempty"` // 封面的占位小图，见 blur.go
 	CoverSet  bool        `json:"cover_set"`            // 封面是用户选的（网页上可以「恢复默认封面」）
-	CreatedAt time.Time   `json:"created_at"`
+	// Join 是我的照片自动加入这个相册没有：off、on，paused 是主人改了条件、等我确认；不能加入的相册是空的，见 JoinAlbum
+	Join    string `json:"join,omitempty"`
+	Invited bool   `json:"invited,omitempty"` // 主人邀请我自动加入照片，我还没回答
+	Invite  bool   `json:"invite"`            // 主人在邀请成员自动加入照片
+	// Answers 是成员对「自动加入我的照片」的回答，只有主人看得到：joined 正在加入，paused 主人改了条件、等他确认，
+	// declined 不用了，stopped 加入后又关掉，left 把相册从自己这里移除了；没回答的不在里面
+	Answers   map[uuid.UUID]string `json:"answers,omitempty"`
+	CreatedAt time.Time            `json:"created_at"`
 }
 
 // synced 是按条件现查的智能相册
 func (a *Album) synced() bool { return a.Kind == "smart" && a.AutoSync && a.Rules != nil }
+
+// rulesBy 是条件里的收藏、星级按谁的算（SQL 表达式）：相册主人
+func rulesBy(owner *uuid.UUID) string {
+	if owner == nil {
+		return guestID
+	}
+	return `'` + owner.String() + `'::uuid`
+}
+
+// smartIn 是「照片在这个自动同步的智能相册里」的条件，viewer 是看的人。私有相册按条件现查。
+// 共享相册里是 smart_shared 的照片（主人的，和打开了「自动加入我的照片」的成员的），全家共用的现查；
+// 主人自己看时还有别人另外分享给他的、符合条件的。成员没打开开关时，看不到自己的照片在里面，和别人看到的一样
+func smartIn(args *[]any, rules *SmartRules, album uuid.UUID, of albumAccess, viewer uuid.UUID) string {
+	match := rules.SQL(args, rulesBy(of.Owner))
+	if of.Private {
+		return match
+	}
+	*args = append(*args, album)
+	n := len(*args)
+	if of.owned(viewer) {
+		match += fmt.Sprintf(` AND NOT EXISTS (SELECT 1 FROM album_out xo WHERE xo.album_id = $%d AND xo.asset_id = assets.id)`, n)
+	} else {
+		match += ` AND uploaded_by IS NULL`
+	}
+	return fmt.Sprintf(`((%s) OR id IN (SELECT asset_id FROM smart_shared WHERE album_id = $%d))`, match, n)
+}
+
+// joined 是「成员 j（album_joined）的照片现在自动加入相册 al」：他确认过的就是现在的条件（时区不算），也还看得到这个相册
+var joined = `(j.rules - 'tz') = (al.rules - 'tz') AND NOT al.private AND ` + albumVisible(`j.user_id`)
 
 // albumCondition 是「在某个相册里」的条件，照片列表按相册筛选时用
 const albumCondition = `id IN (SELECT asset_id FROM album_assets WHERE album_id = $%d)`
@@ -101,7 +138,20 @@ func (s *Store) queryAlbums(ctx context.Context, user uuid.UUID, cond string, ar
 		        WHERE x.album_id = al.id AND `+visible+`),
 		       (SELECT a.id FROM album_assets x JOIN assets a ON a.id = x.asset_id
 		        WHERE x.album_id = al.id AND `+visible+` AND a.thumbnail_path IS NOT NULL
-		        ORDER BY `+takenExpr+` DESC, a.id DESC LIMIT 1)
+		        ORDER BY `+takenExpr+` DESC, a.id DESC LIMIT 1),
+		       CASE WHEN al.private OR al.kind <> 'smart' OR NOT al.auto_sync OR al.rules IS NULL OR al.owner_id IS NULL
+		                 OR al.owner_id = `+u+` OR `+u+` = `+guestID+` THEN ''
+		            ELSE COALESCE((SELECT CASE WHEN `+joined+` THEN 'on' ELSE 'paused' END
+		                           FROM album_joined j WHERE j.album_id = al.id AND j.user_id = `+u+`), 'off') END,
+		       al.invite AND NOT EXISTS (SELECT 1 FROM album_declined d WHERE d.album_id = al.id AND d.user_id = `+u+`),
+		       al.invite,
+		       (SELECT COALESCE(string_agg(x.user_id::text || ':' || x.answer, ','), '') FROM (
+		          SELECT f.user_id, 'left' AS answer FROM album_left f WHERE f.album_id = al.id
+		          UNION ALL SELECT j.user_id, CASE WHEN `+joined+` THEN 'joined' ELSE 'paused' END FROM album_joined j
+		          WHERE j.album_id = al.id AND `+albumVisible(`j.user_id`)+`
+		          UNION ALL SELECT d.user_id, CASE WHEN d.stopped THEN 'stopped' ELSE 'declined' END FROM album_declined d
+		          WHERE d.album_id = al.id AND `+albumVisible(`d.user_id`)+`) x
+		        WHERE al.owner_id = `+u+` AND al.auto_sync)
 		FROM albums al`+where+`
 		ORDER BY al.created_at DESC`, args...)
 	if err != nil {
@@ -113,17 +163,19 @@ func (s *Store) queryAlbums(ctx context.Context, user uuid.UUID, cond string, ar
 		var a Album
 		var rules []byte
 		var chosen *uuid.UUID
-		var members string
+		var members, answers string
 		if err := rows.Scan(&a.ID, &a.Name, &a.Kind, &rules, &a.AutoSync, &a.CreatedAt,
-			&a.Owner, &a.OwnerName, &a.Private, &a.HideMine, &members, &chosen, &a.Count, &a.Cover); err != nil {
+			&a.Owner, &a.OwnerName, &a.Private, &a.HideMine, &members, &chosen, &a.Count, &a.Cover, &a.Join, &a.Invited, &a.Invite, &answers); err != nil {
 			return nil, err
 		}
-		a.Members = []uuid.UUID{}
-		for _, m := range strings.Split(members, ",") {
-			if id, err := uuid.Parse(m); err == nil {
-				a.Members = append(a.Members, id)
+		a.Members, a.Answers = uuidList(members), map[uuid.UUID]string{}
+		for _, x := range strings.Split(answers, ",") {
+			who, answer, _ := strings.Cut(x, ":")
+			if id, err := uuid.Parse(who); err == nil {
+				a.Answers[id] = answer
 			}
 		}
+		a.Invited = a.Invited && a.Join == "off"
 		if chosen != nil {
 			a.Cover, a.CoverSet = chosen, true
 		}
@@ -148,6 +200,17 @@ func (s *Store) queryAlbums(ctx context.Context, user uuid.UUID, cond string, ar
 	return list, s.coverBlurs(ctx, list)
 }
 
+// uuidList 拆开 string_agg 拼起来的 ID
+func uuidList(s string) []uuid.UUID {
+	ids := []uuid.UUID{}
+	for _, m := range strings.Split(s, ",") {
+		if id, err := uuid.Parse(m); err == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (s *Store) smartStats(ctx context.Context, a *Album, user uuid.UUID) error {
 	args := []any{}
 	scope := scopeConditions[ScopeNormal]
@@ -157,7 +220,7 @@ func (s *Store) smartStats(ctx context.Context, a *Album, user uuid.UUID) error 
 	}
 	args = append(args, user)
 	visible := db.Visible("assets", fmt.Sprintf("$%d", len(args)))
-	where := ` WHERE ` + scope + ` AND ` + visible + ` AND ` + a.Rules.SQL(&args)
+	where := ` WHERE ` + scope + ` AND ` + visible + ` AND ` + smartIn(&args, a.Rules, a.ID, albumAccess{Owner: a.Owner, Private: a.Private}, user)
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM assets`+where, args...).Scan(&a.Count); err != nil {
 		return err
 	}
@@ -179,7 +242,7 @@ func (s *Store) CountMatching(ctx context.Context, rules SmartRules, user uuid.U
 	args := []any{user}
 	var n int
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM assets WHERE `+scopeConditions[ScopeNormal]+
-		` AND `+db.Visible("assets", "$1")+` AND `+rules.SQL(&args), args...).Scan(&n)
+		` AND `+db.Visible("assets", "$1")+` AND `+rules.SQL(&args, "$1"), args...).Scan(&n)
 	return n, err
 }
 
@@ -199,7 +262,7 @@ func snapshot(ctx context.Context, tx *sql.Tx, album uuid.UUID, rules SmartRules
 	args := []any{album}
 	_, err := tx.ExecContext(ctx, `INSERT INTO album_assets (album_id, asset_id)
 		SELECT $1, assets.id FROM assets JOIN albums al ON al.id = $1
-		WHERE `+scopeConditions[ScopeNormal]+` AND `+addable("assets", "al", "al.owner_id")+` AND `+rules.SQL(&args), args...)
+		WHERE `+scopeConditions[ScopeNormal]+` AND `+addable("assets", "al", "al.owner_id")+` AND `+rules.SQL(&args, "al.owner_id"), args...)
 	return err
 }
 
@@ -358,7 +421,7 @@ func (s *Store) resolveAlbum(ctx context.Context, f *Filter) error {
 	}
 	f.ownPrivate = acc.Private
 	rules, err := s.albumRules(ctx, *f.Album)
-	f.smart = rules
+	f.smart, f.smartOf = rules, acc
 	return err
 }
 
@@ -368,13 +431,15 @@ type albumAccess struct {
 	Private  bool
 	HideMine bool
 	Members  string // 共享相册限定的成员，逗号隔开；空的是全家
+	Left     string // 谁把它从自己这里删掉了，逗号隔开
 }
 
 func (s *Store) albumAccess(ctx context.Context, id uuid.UUID) (albumAccess, error) {
 	var a albumAccess
 	err := s.db.QueryRowContext(ctx, `SELECT owner_id, private, hide_mine,
-		(SELECT COALESCE(string_agg(user_id::text, ','), '') FROM album_members WHERE album_id = $1)
-		FROM albums WHERE id = $1`, id).Scan(&a.Owner, &a.Private, &a.HideMine, &a.Members)
+		(SELECT COALESCE(string_agg(user_id::text, ','), '') FROM album_members WHERE album_id = $1),
+		(SELECT COALESCE(string_agg(user_id::text, ','), '') FROM album_left WHERE album_id = $1)
+		FROM albums WHERE id = $1`, id).Scan(&a.Owner, &a.Private, &a.HideMine, &a.Members, &a.Left)
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrAlbumNotFound
 	}
@@ -385,18 +450,44 @@ func (s *Store) albumAccess(ctx context.Context, id uuid.UUID) (albumAccess, err
 type Sharing struct {
 	Private bool        `json:"private"`
 	Members []uuid.UUID `json:"members"`
+	Invite  *bool       `json:"invite"` // 邀请他们自动加入照片（见 JoinAlbum），没带就不变
 }
 
 // setMembers 换掉共享相册限定的成员（主人自己不用列）；私有相册清空
 func setMembers(ctx context.Context, tx *sql.Tx, album, owner uuid.UUID, share Sharing) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM album_members WHERE album_id = $1`, album); err != nil {
+	invite := share.Invite
+	if share.Private {
+		invite = new(bool)
+	}
+	if invite != nil {
+		// 重新打开邀请：以前说过不用的也再邀请一次
+		if _, err := tx.ExecContext(ctx, `DELETE FROM album_declined WHERE album_id = $1 AND $2 AND EXISTS (SELECT 1 FROM albums WHERE id = $1 AND NOT invite)`, album, *invite); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE albums SET invite = $2, invited_at = CASE WHEN $2 AND NOT invite THEN now() ELSE invited_at END WHERE id = $1`, album, *invite); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM album_members WHERE album_id = $1 AND ($2 OR NOT user_id = ANY($3::uuid[]))`,
+		album, share.Private, uuidStrings(share.Members)); err != nil {
 		return err
 	}
-	if share.Private || len(share.Members) == 0 {
+	if !share.Private && len(share.Members) == 0 {
+		return nil
+	}
+	// 不再分享给他了：以后重新分享时，他以前从自己这里删掉过、说过不用自动加入都不算了；
+	// 他的照片也不再自动加入，要他自己再打开
+	for _, table := range []string{"album_left", "album_declined", "album_joined"} {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE album_id = $1 AND ($2 OR NOT user_id = ANY($3::uuid[]))`,
+			album, share.Private, uuidStrings(share.Members)); err != nil {
+			return err
+		}
+	}
+	if share.Private {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO album_members (album_id, user_id)
-		SELECT $1, id FROM users WHERE id = ANY($2::uuid[]) AND id <> $3`, album, uuidStrings(share.Members), owner)
+		SELECT $1, id FROM users WHERE id = ANY($2::uuid[]) AND id <> $3 ON CONFLICT DO NOTHING`, album, uuidStrings(share.Members), owner)
 	return err
 }
 
@@ -407,7 +498,7 @@ func (a albumAccess) canSee(user uuid.UUID) bool {
 	if a.owned(user) {
 		return true
 	}
-	return !a.Private && (a.Members == "" || slices.Contains(strings.Split(a.Members, ","), user.String()))
+	return !a.Private && !slices.Contains(strings.Split(a.Left, ","), user.String()) && (a.Members == "" || slices.Contains(strings.Split(a.Members, ","), user.String()))
 }
 
 // canManage：改名、删除、改私有只有主人；共享相册主人不在了（或是管理员）时管理员也行
@@ -511,8 +602,11 @@ func (s *Store) DeleteAlbum(ctx context.Context, id uuid.UUID) error {
 	return expectRow(s.db.ExecContext(ctx, `DELETE FROM albums WHERE id = $1`, id))
 }
 
-// AddToAlbum 把照片放进相册，已经在里面的跳过。自动同步的智能相册不能手动加
+// AddToAlbum 把照片放进相册，已经在里面的跳过。自动同步的智能相册不能手动加，只能把自己移除过的加回来（见 RemoveFromAlbum）
 func (s *Store) AddToAlbum(ctx context.Context, album uuid.UUID, assets []uuid.UUID) error {
+	if n, err := s.putBack(ctx, album, assets); err != nil || n > 0 {
+		return err
+	}
 	if err := s.checkManual(ctx, album); err != nil {
 		return err
 	}
@@ -550,19 +644,201 @@ func (s *Store) checkManual(ctx context.Context, album uuid.UUID) error {
 	return nil
 }
 
-func (s *Store) RemoveFromAlbum(ctx context.Context, album uuid.UUID, assets []uuid.UUID) error {
-	if err := s.checkManual(ctx, album); err != nil {
+// LeaveAlbum 把别人的共享相册从 user 这里删掉（left 为 false 时加回来）：他看不到这个相册，也看不到只在里面分享给他的照片，
+// 相册和别人不受影响
+func (s *Store) LeaveAlbum(ctx context.Context, user, album uuid.UUID, left bool) error {
+	query := `DELETE FROM album_left WHERE album_id = $1 AND user_id = $2`
+	if left {
+		query = `INSERT INTO album_left (album_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`
+	}
+	return s.changeShared(ctx, album, query, album, user)
+}
+
+// changeShared 执行一条改动，同时让相册里自动加入的照片跟上（见 syncSmartShared）
+func (s *Store) changeShared(ctx context.Context, album uuid.UUID, query string, args ...any) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
 		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+		return err
+	}
+	if err := syncSmartShared(ctx, tx, album); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// JoinAlbum 打开、关掉「自动加入我的照片」：user 自己传的、符合条件的照片自动进这个别人共享的智能相册，看得到相册的人都看得到。
+// 照片还是他的，关掉就都撤出来，也算回答了主人的邀请（不用了）。主人改了条件时先停下（Album.Join 是 paused），再打开一次就是确认了新的条件
+func (s *Store) JoinAlbum(ctx context.Context, user, album uuid.UUID, on bool) error {
+	if !on {
+		return s.changeShared(ctx, album, `WITH was AS (DELETE FROM album_joined WHERE album_id = $1 AND user_id = $2 RETURNING 1)
+			INSERT INTO album_declined (album_id, user_id, stopped) VALUES ($1, $2, EXISTS (SELECT 1 FROM was)) ON CONFLICT DO NOTHING`, album, user)
+	}
+	return s.changeShared(ctx, album, `WITH no AS (DELETE FROM album_declined WHERE album_id = $1 AND user_id = $2)
+		INSERT INTO album_joined (album_id, user_id, rules)
+		SELECT id, $2, rules FROM albums WHERE id = $1 AND NOT private AND kind = 'smart' AND auto_sync AND rules IS NOT NULL AND owner_id <> $2
+		ON CONFLICT (album_id, user_id) DO UPDATE SET rules = EXCLUDED.rules, joined_at = now()`, album, user)
+}
+
+// InviteNote 是一条和「自动加入我的照片」有关的消息，手机 app 的消息列表和通知用：
+// Kind 是 invited（Name 邀请了我，我还没回答），或者我的相册里成员的回答 joined、declined、stopped
+type InviteNote struct {
+	Kind      string    `json:"kind"`
+	Album     uuid.UUID `json:"album"`
+	AlbumName string    `json:"album_name"`
+	Name      string    `json:"name"`
+	At        time.Time `json:"at"`
+}
+
+// InviteNotes 是最近一个月 user 该知道的邀请和回答，新的在前
+func (s *Store) InviteNotes(ctx context.Context, user uuid.UUID) ([]InviteNote, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT n.kind, n.id, n.album, COALESCE(w.name, ''), n.at FROM (
+		    SELECT 'invited' AS kind, al.id, al.name AS album, al.owner_id AS who,
+		           GREATEST(al.invited_at, (SELECT added_at FROM album_members m WHERE m.album_id = al.id AND m.user_id = $1)) AS at
+		    FROM albums al WHERE al.invite AND al.kind = 'smart' AND al.auto_sync AND al.owner_id <> $1 AND `+albumVisible(`$1`)+`
+		      AND NOT EXISTS (SELECT 1 FROM album_joined j WHERE j.album_id = al.id AND j.user_id = $1)
+		      AND NOT EXISTS (SELECT 1 FROM album_declined d WHERE d.album_id = al.id AND d.user_id = $1)
+		    UNION ALL
+		    SELECT 'joined', al.id, al.name, j.user_id, j.joined_at FROM album_joined j JOIN albums al ON al.id = j.album_id
+		    WHERE al.owner_id = $1 AND `+joined+`
+		    UNION ALL
+		    SELECT CASE WHEN d.stopped THEN 'stopped' ELSE 'declined' END, al.id, al.name, d.user_id, d.declined_at
+		    FROM album_declined d JOIN albums al ON al.id = d.album_id WHERE al.owner_id = $1 AND NOT al.private
+		) n LEFT JOIN users w ON w.id = n.who
+		WHERE n.at > now() - interval '30 days' ORDER BY n.at DESC LIMIT 50`, user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []InviteNote{}
+	for rows.Next() {
+		var n InviteNote
+		if err := rows.Scan(&n.Kind, &n.Album, &n.AlbumName, &n.Name, &n.At); err != nil {
+			return nil, err
+		}
+		list = append(list, n)
+	}
+	return list, rows.Err()
+}
+
+// JoinCount 是打开「自动加入我的照片」时会进这个相册的照片有几张
+func (s *Store) JoinCount(ctx context.Context, user, album uuid.UUID) (n int, err error) {
+	rules, err := s.albumRules(ctx, album)
+	if err != nil || rules == nil {
+		return 0, err
+	}
+	args := []any{album, user}
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM assets WHERE uploaded_by = $2 AND `+joinable(*rules, &args), args...).Scan(&n)
+	return n, err
+}
+
+// joinable 是照片能不能自动进共享的智能相册 $1：符合条件（收藏、星级按传照片的人的算），也没被传的人移除过
+func joinable(rules SmartRules, args *[]any) string {
+	return scopeConditions[ScopeNormal] + ` AND ` + rules.SQL(args, "assets.uploaded_by") + `
+		AND NOT EXISTS (SELECT 1 FROM album_out xo WHERE xo.album_id = $1 AND xo.asset_id = assets.id)`
+}
+
+// takeBack 是成员从自动同步的智能相册里移除照片：自己的以后不再自动加进去，别人的只从他自己这里删掉。主人不能移，要改条件
+func (s *Store) takeBack(ctx context.Context, user, album uuid.UUID, assets []uuid.UUID) error {
+	acc, err := s.albumAccess(ctx, album)
+	if err != nil {
+		return err
+	}
+	if acc.owned(user) {
+		return ErrAlbumSynced
+	}
+	mine, theirs, err := s.splitMine(ctx, user, assets)
+	if err != nil {
+		return err
+	}
+	if len(theirs) > 0 {
+		yes := true
+		if _, err := s.UpdateMany(ctx, user, theirs, Patch{Deleted: &yes}); err != nil {
+			return err
+		}
+	}
+	return s.changeShared(ctx, album, `INSERT INTO album_out (album_id, asset_id)
+		SELECT album_id, asset_id FROM smart_shared WHERE album_id = $1 AND asset_id = ANY($2::uuid[]) ON CONFLICT DO NOTHING`, album, uuidStrings(mine))
+}
+
+// putBack 撤销 takeBack 里自己的那些，返回几张
+func (s *Store) putBack(ctx context.Context, album uuid.UUID, assets []uuid.UUID) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM album_out o USING assets a
+		WHERE o.album_id = $1 AND o.asset_id = ANY($2::uuid[]) AND a.id = o.asset_id AND a.uploaded_by = $3`,
+		album, uuidStrings(assets), auth.UserID(ctx))
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil || n == 0 {
+		return 0, err
+	}
+	return n, s.syncShared(ctx, album)
+}
+
+// RemoveFromAlbum 把照片移出相册。相册主人什么都能移；别人只能移自己传的、自己放的，
+// 其他人的照片只从他自己这里删掉（见 UpdateMany），相册里还有，别人照样看得到
+func (s *Store) RemoveFromAlbum(ctx context.Context, album uuid.UUID, assets []uuid.UUID) error {
+	user := auth.UserID(ctx)
+	if err := s.checkManual(ctx, album); errors.Is(err, ErrAlbumSynced) {
+		return s.takeBack(ctx, user, album, assets)
+	} else if err != nil {
+		return err
+	}
+	acc, err := s.albumAccess(ctx, album)
+	if err != nil {
+		return err
+	}
+	if !acc.owned(user) {
+		var theirs []uuid.UUID
+		if assets, theirs, err = s.splitAlbum(ctx, user, album, assets); err != nil {
+			return err
+		}
+		if len(theirs) > 0 {
+			yes := true
+			if _, err := s.UpdateMany(ctx, user, theirs, Patch{Deleted: &yes}); err != nil {
+				return err
+			}
+		}
 	}
 	if _, err := s.db.ExecContext(ctx,
 		`DELETE FROM album_assets WHERE album_id = $1 AND asset_id = ANY($2::uuid[])`, album, uuidStrings(assets)); err != nil {
 		return err
 	}
 	// 因为这个相册隐藏的照片，移出相册就回到图库
-	_, err := s.db.ExecContext(ctx, `
+	_, err = s.db.ExecContext(ctx, `
 		UPDATE assets SET hidden = false, hidden_by = NULL, hidden_via = NULL, updated_at = now()
 		WHERE hidden_via = $1 AND id = ANY($2::uuid[])`, album, uuidStrings(assets))
 	return err
+}
+
+// splitAlbum 把相册里的照片分成 user 能移出去的（自己传的、自己放的）和别人的
+func (s *Store) splitAlbum(ctx context.Context, user, album uuid.UUID, ids []uuid.UUID) (mine, theirs []uuid.UUID, err error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT a.id, COALESCE(a.uploaded_by = $3 OR x.added_by = $3, false)
+		FROM album_assets x JOIN assets a ON a.id = x.asset_id
+		WHERE x.album_id = $1 AND a.id = ANY($2::uuid[])`, album, uuidStrings(ids), user)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var own bool
+		if err := rows.Scan(&id, &own); err != nil {
+			return nil, nil, err
+		}
+		if own {
+			mine = append(mine, id)
+		} else {
+			theirs = append(theirs, id)
+		}
+	}
+	return mine, theirs, rows.Err()
 }
 
 type execer interface {
@@ -628,6 +904,7 @@ func (s *Service) createAlbum(w http.ResponseWriter, r *http.Request) {
 		Private  *bool       `json:"private"`   // 不带时默认共享（给所有人）
 		Members  []uuid.UUID `json:"members"`   // 共享时只给这几个人看；空的是全家
 		HideMine bool        `json:"hide_mine"` // 私有时同时隐藏相册里我传的照片，见 SetAlbumPrivacy
+		Invite   *bool       `json:"invite"`    // 邀请成员自动加入照片，见 Sharing
 	}
 	if !decode(w, r, &req) {
 		return
@@ -636,7 +913,7 @@ func (s *Service) createAlbum(w http.ResponseWriter, r *http.Request) {
 	if !ok || !validRules(w, req.Rules) {
 		return
 	}
-	share := Sharing{Private: req.Private != nil && *req.Private, Members: req.Members}
+	share := Sharing{Private: req.Private != nil && *req.Private, Members: req.Members, Invite: req.Invite}
 	if len(req.AssetIDs) > maxBatch {
 		httpx.Error(w, http.StatusBadRequest, "一次放进相册的照片太多了")
 		return
@@ -712,14 +989,71 @@ func (s *Store) SetAlbumCover(ctx context.Context, id uuid.UUID, asset *uuid.UUI
 	return err
 }
 
-// deleteAlbum：DELETE /api/albums/{id}，照片不删
+// deleteAlbum：DELETE /api/albums/{id}，照片不删。别人的共享相册只是从自己这里删掉（见 LeaveAlbum）
 func (s *Service) deleteAlbum(w http.ResponseWriter, r *http.Request) {
 	id, ok := albumID(w, r)
-	if !ok || !s.allowed(w, r, id, true) {
+	if !ok || !s.allowed(w, r, id, false) {
 		return
 	}
-	if albumResult(w, s.store.DeleteAlbum(r.Context(), id)) {
+	user := auth.UserID(r.Context())
+	err := s.store.CheckAlbum(r.Context(), user, false, id, true)
+	if errors.Is(err, ErrAlbumNotOwner) {
+		err = s.store.LeaveAlbum(r.Context(), user, id, true)
+	} else if err == nil {
+		err = s.store.DeleteAlbum(r.Context(), id)
+	}
+	if albumResult(w, err) {
 		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// rejoinAlbum：POST /api/albums/{id}/rejoin，撤销把别人的共享相册从自己这里删掉。返回相册；已经不再分享给自己的回答 404
+func (s *Service) rejoinAlbum(w http.ResponseWriter, r *http.Request) {
+	id, ok := albumID(w, r)
+	if !ok {
+		return
+	}
+	if !albumResult(w, s.store.LeaveAlbum(r.Context(), auth.UserID(r.Context()), id, false)) || !s.allowed(w, r, id, false) {
+		return
+	}
+	s.respondAlbum(w, r, id, http.StatusOK)
+}
+
+// inviteNotes：GET /api/albums/invites，见 InviteNotes
+func (s *Service) inviteNotes(w http.ResponseWriter, r *http.Request) {
+	list, err := s.store.InviteNotes(r.Context(), auth.UserID(r.Context()))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, list)
+}
+
+// previewJoin：GET /api/albums/{id}/join，打开「自动加入我的照片」会加进去几张；joinAlbum：PUT，请求体 {"on": true}，返回相册
+func (s *Service) previewJoin(w http.ResponseWriter, r *http.Request) {
+	id, ok := albumID(w, r)
+	if !ok || !s.allowed(w, r, id, false) {
+		return
+	}
+	n, err := s.store.JoinCount(r.Context(), auth.UserID(r.Context()), id)
+	if albumResult(w, err) {
+		httpx.JSON(w, http.StatusOK, map[string]int{"count": n})
+	}
+}
+
+func (s *Service) joinAlbum(w http.ResponseWriter, r *http.Request) {
+	id, ok := albumID(w, r)
+	if !ok {
+		return
+	}
+	var req struct {
+		On bool `json:"on"`
+	}
+	if !decode(w, r, &req) || !s.allowed(w, r, id, false) {
+		return
+	}
+	if albumResult(w, s.store.JoinAlbum(r.Context(), auth.UserID(r.Context()), id, req.On)) {
+		s.respondAlbum(w, r, id, http.StatusOK)
 	}
 }
 
@@ -986,7 +1320,7 @@ func (s *Store) SyncSmartHidden(ctx context.Context) error {
 	}
 	for _, t := range list {
 		args := []any{t.id, t.owner}
-		cond := `COALESCE((` + t.rules.SQL(&args) + `), false)`
+		cond := `COALESCE((` + t.rules.SQL(&args, "$2") + `), false)`
 		if _, err := s.db.ExecContext(ctx, `
 			UPDATE assets SET hidden = true, hidden_by = $2, hidden_via = $1, updated_at = now()
 			WHERE deleted_at IS NULL AND NOT hidden AND uploaded_by = $2 AND `+cond, args...); err != nil {
@@ -1001,7 +1335,8 @@ func (s *Store) SyncSmartHidden(ctx context.Context) error {
 	return nil
 }
 
-// syncSmartShared 让 smart_shared 里这个相册的照片和条件一致：共享的、自动同步的智能相册是主人自己传的、现在符合条件的照片，
+// syncSmartShared 让 smart_shared 里这个相册的照片和条件一致：共享的、自动同步的智能相册是主人自己传的、
+// 和打开了「自动加入我的照片」的成员传的（见 JoinAlbum），现在符合条件的照片，
 // 别的相册没有。能看相册的人靠它看得到这些照片（见 db.Visible）
 func syncSmartShared(ctx context.Context, tx *sql.Tx, album uuid.UUID) error {
 	var owner *uuid.UUID
@@ -1021,7 +1356,9 @@ func syncSmartShared(ctx context.Context, tx *sql.Tx, album uuid.UUID) error {
 	}
 	args := []any{album, *owner}
 	_, err = tx.ExecContext(ctx, `
-		WITH want AS MATERIALIZED (SELECT id FROM assets WHERE `+scopeConditions[ScopeNormal]+` AND uploaded_by = $2 AND `+rules.SQL(&args)+`),
+		WITH want AS MATERIALIZED (SELECT id FROM assets
+		     WHERE uploaded_by IN (SELECT $2::uuid UNION SELECT j.user_id FROM album_joined j JOIN albums al ON al.id = j.album_id WHERE al.id = $1 AND `+joined+`)
+		       AND `+joinable(rules, &args)+`),
 		     gone AS (DELETE FROM smart_shared WHERE album_id = $1 AND asset_id NOT IN (SELECT id FROM want))
 		INSERT INTO smart_shared (album_id, asset_id)
 		SELECT $1, id FROM want WHERE id NOT IN (SELECT asset_id FROM smart_shared WHERE album_id = $1)

@@ -792,11 +792,15 @@ export interface AssetPatch {
   reset?: ('taken_at' | 'location')[]
 }
 
+// canEditInfo：拍摄时间、位置、说明是照片本身的，只有主人能改（没有主人的谁都能改）
+export const canEditInfo = (asset: Asset, user: User) => !asset.uploaded_by || asset.uploaded_by === user.id
+
 // updateAssets 批量修改选中的照片，返回修改后的照片
 export const updateAssets = (ids: string[], patch: AssetPatch) =>
   send<{ items: Asset[] }>('POST', withBase('/api/assets/batch'), { ids, ...patch }).then((r) => r.items)
 
-// purgeAssets 永久删除「最近删除」里的照片：传 ids 删这几张，不传就是全部。原始文件也会从磁盘上删除，不能恢复
+// purgeAssets 永久删除「最近删除」里的照片：传 ids 删这几张，不传就是全部。自己传的，原始文件也会从磁盘上删除，不能恢复；
+// 别人分享的只是自己以后看不到了
 export const purgeAssets = (ids?: string[], deleteOriginals = false) =>
   send<{ deleted: number; failed_files: number }>('POST', withBase('/api/assets/purge'), {
     ...(ids ? { ids } : { all: true }),
@@ -879,6 +883,11 @@ export interface Album {
   cover: string | null // 封面照片的 ID，相册还空着时为空
   cover_blur?: string // 封面的占位小图，和照片的 blur 一样
   cover_set: boolean // 封面是用户选的（不是默认的最新一张）
+  join?: 'off' | 'on' | 'paused' // 我的照片自动加入别人共享的智能相册没有，paused 是主人改了条件、等我确认；不能加入的相册没有
+  invited?: boolean // 主人邀请我自动加入照片，我还没回答
+  invite: boolean // 主人在邀请成员自动加入照片
+  // 成员对自动加入照片的回答（按成员 id），只有主人看得到：paused 条件改过、等他确认，stopped 加入后又关掉，left 移除了相册；没回答的不在里面
+  answers?: Record<string, 'joined' | 'paused' | 'declined' | 'stopped' | 'left'>
   created_at: string
 }
 
@@ -916,6 +925,7 @@ export const createAlbum = (
 export interface Sharing {
   private: boolean
   members: string[]
+  invite?: boolean // 邀请他们自动加入照片（自动同步的智能相册），不带就不变
 }
 // updateAlbum 改名字；智能相册还可以改条件和是否自动同步
 export const updateAlbum = (id: string, name: string, smart?: SmartOptions) =>
@@ -929,12 +939,19 @@ export const fieldValues = (field: 'camera' | 'make' | 'lens') => getJSON<string
 export const placeValues = () => getJSON<(GeoPlace & { count: number })[]>(`${BASE}/api/albums/places`)
 // synced：按条件自动同步的智能相册，照片不能手动加减
 export const isSynced = (a: Album) => a.kind === 'smart' && a.auto_sync
+// deleteAlbum 删除相册；别人的共享相册只是从自己这里移除
 export const deleteAlbum = (id: string) => send<void>('DELETE', `${BASE}/api/albums/${id}`)
 export const addToAlbum = (id: string, ids: string[]) => send<Album>('POST', `${BASE}/api/albums/${id}/assets`, { ids })
 export const removeFromAlbum = (id: string, ids: string[]) =>
   send<Album>('POST', `${BASE}/api/albums/${id}/assets/remove`, { ids })
-// canManageAlbum：改名、删除、改私有只有主人；共享相册管理员也行
-export const canManageAlbum = (album: Album, user: User) => album.owner === user.id || (!album.private && user.is_admin)
+// 「自动加入我的照片」：joinCount 是打开时会加进去几张，joinAlbum 打开（主人改了条件时是确认新条件）、关掉
+export const joinCount = (id: string) => getJSON<{ count: number }>(`${BASE}/api/albums/${id}/join`).then((r) => r.count)
+export const joinAlbum = (id: string, on: boolean) => send<Album>('PUT', `${BASE}/api/albums/${id}/join`, { on })
+// canTakeOut：能不能把照片从相册移除。自动同步的智能相册只有自动加入进去的、自己的照片能移除，以后不再自动加进去
+export const canTakeOut = (album: Album, assets: Pick<Asset, 'uploaded_by'>[], user: User) =>
+  !isSynced(album) || (album.join === 'on' && assets.every((a) => a.uploaded_by === user.id))
+// canManageAlbum：改名、删除、改私有只有主人
+export const canManageAlbum = (album: Album, user: User) => album.owner === user.id
 // AlbumPrivacyPreview 是改私有之前显示的数：相册里我传的、别人传的（隐藏不了）、我传的里面也在共享相册里的、
 // 现在因为这个相册隐藏着的
 export interface AlbumPrivacyPreview {

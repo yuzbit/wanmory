@@ -220,9 +220,15 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	if !info.empty() {
+		if err := s.store.CanEditInfo(r.Context(), auth.UserID(r.Context()), []uuid.UUID{id}); err != nil {
+			infoError(w, err)
+			return
+		}
+	}
 	defer s.KickHiddenSync() // 收藏、星级、时间等变了，私有智能相册的「同时隐藏」可能要跟着变
 	if req.Favorite != nil || req.Rating != nil {
-		err = s.store.UpdateMarks(r.Context(), id, req.Favorite, req.Rating)
+		err = s.store.mark(r.Context(), auth.UserID(r.Context()), id, Patch{Favorite: req.Favorite, Rating: req.Rating})
 	}
 	if err == nil && !info.empty() {
 		err = s.store.UpdateInfo(r.Context(), id, info)
@@ -236,6 +242,14 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.get(w, r)
+}
+
+func infoError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrNotYourInfo) {
+		httpx.Error(w, http.StatusForbidden, err.Error())
+		return
+	}
+	httpx.InternalError(w, err)
 }
 
 func (s *Service) get(w http.ResponseWriter, r *http.Request) {

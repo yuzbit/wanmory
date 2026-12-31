@@ -33,6 +33,7 @@ const maxBatch = 20000
 //   - location：都改到这个位置，null 是都去掉位置；
 //   - reset：["taken_at"]、["location"] 每张还原成各自文件里记录的。
 //
+// 别人分享给自己的照片：收藏、星级、删除只对自己生效；拍摄时间、位置只有主人能改（有别人的就整批不改）。
 // 只改数据库，不动原文件。返回 {items: 修改后的照片}，网页直接合并进列表。
 func (s *Service) batch(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -75,10 +76,16 @@ func (s *Service) batch(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
+	if req.TakenShift != nil || req.TakenOffset != nil || !info.empty() {
+		if err := s.store.CanEditInfo(r.Context(), auth.UserID(r.Context()), req.IDs); err != nil {
+			infoError(w, err)
+			return
+		}
+	}
 	defer s.KickHiddenSync() // 收藏、星级、时间等变了，私有智能相册的「同时隐藏」可能要跟着变
 	if req.Patch != (Patch{}) {
 		u := auth.UserFrom(r.Context())
-		if _, err := s.store.UpdateMany(r.Context(), u.ID, false, req.IDs, req.Patch); errors.Is(err, ErrNotYours) || errors.Is(err, ErrNotYourDelete) {
+		if _, err := s.store.UpdateMany(r.Context(), u.ID, req.IDs, req.Patch); errors.Is(err, ErrNotYours) {
 			httpx.Error(w, http.StatusForbidden, err.Error())
 			return
 		} else if err != nil {
@@ -129,16 +136,9 @@ func (s *Service) purge(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusBadRequest, fmt.Sprintf("要么带 all，要么选 1 到 %d 张", maxBatch))
 		return
 	}
-	// 每个人只能永久删除自己传的：选了别人的报错；「全部永久删除」只删自己传的。管理员也一样
+	// 自己传的真的删掉；别人的只是自己以后都看不到了，照片和文件不动。管理员也一样
 	u := auth.UserFrom(r.Context())
 	owner := &u.ID
-	if n, err := s.store.othersCount(r.Context(), u.ID, req.IDs); err != nil {
-		httpx.InternalError(w, err)
-		return
-	} else if len(req.IDs) > 0 && n > 0 {
-		httpx.Error(w, http.StatusForbidden, ErrNotYourDelete.Error())
-		return
-	}
 	var deleteFrom map[uuid.UUID]string
 	if req.DeleteOriginals {
 		var err error
@@ -152,7 +152,12 @@ func (s *Service) purge(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]any{"deleted": res.Assets, "failed_files": len(res.Failed)})
+	dismissed, err := s.store.Dismiss(r.Context(), u.ID, req.IDs)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.JSON(w, http.StatusOK, map[string]any{"deleted": res.Assets + dismissed, "failed_files": len(res.Failed)})
 }
 
 // download 下载照片的原始文件：POST /api/assets/download，表单字段 ids（逗号分隔，选中的那几张）

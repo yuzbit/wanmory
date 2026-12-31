@@ -53,11 +53,12 @@ type Source struct {
 	Auto       bool        `json:"auto"` // 相册自动登记的（成员的「照片」文件夹），不能移除
 	Move       *SourceMove `json:"move"` // 正在移动位置（见 move.go），没有时是 null
 
+	denied    bool // 主人现在没有权限读这个文件夹，照片不给看
 	homeMoved bool // 「照片」文件夹被移到了别处，不再以 YesNAS 给的位置为准
 }
 
 const sourceColumns = `s.id, s.owner_id, s.path, s.host_path, s.label, s.enabled, s.read_only, s.last_scan_at, s.last_error, s.created_at, s.auto,
-	s.home_moved, s.move_from, s.move_from_host, s.move_paused, s.move_error, s.move_files, s.move_files_total, s.move_bytes, s.move_bytes_total,
+	s.home_moved, s.move_from, s.move_from_host, s.move_paused, s.move_error, s.move_files, s.move_files_total, s.move_bytes, s.move_bytes_total, s.denied,
 	(SELECT count(*) FROM assets a WHERE a.source_id = s.id AND a.deleted_at IS NULL),
 	(SELECT count(*) FROM assets a WHERE a.source_id = s.id AND a.deleted_at IS NULL AND a.type = 'video'),
 	(SELECT COALESCE(sum(a.file_size), 0) FROM assets a WHERE a.source_id = s.id AND a.deleted_at IS NULL)`
@@ -68,7 +69,7 @@ func scanSourceRow(row interface{ Scan(...any) error }) (*Source, error) {
 	var m SourceMove
 	err := row.Scan(&src.ID, &src.OwnerID, &src.Path, &src.HostPath, &src.Label, &src.Enabled, &src.ReadOnly,
 		&src.LastScanAt, &src.LastError, &src.CreatedAt, &src.Auto,
-		&src.homeMoved, &from, &m.From, &m.Paused, &m.Error, &m.Files, &m.FilesTotal, &m.Bytes, &m.BytesTotal, &src.Photos, &src.Videos, &src.Bytes)
+		&src.homeMoved, &from, &m.From, &m.Paused, &m.Error, &m.Files, &m.FilesTotal, &m.Bytes, &m.BytesTotal, &src.denied, &src.Photos, &src.Videos, &src.Bytes)
 	if from != nil {
 		m.from = *from
 		src.Move = &m
@@ -292,6 +293,7 @@ func (s *Service) SetSourceGuard(g SourceGuard) { s.sourceGuard = g }
 
 // RunSources 启动后过一会儿扫一遍所有来源，之后每 15 分钟扫一遍；添加来源、点「现在扫描」会马上扫（见 kickSources）
 func (s *Service) RunSources(ctx context.Context) {
+	go s.watchAccess(ctx)
 	timer := time.NewTimer(25 * time.Second)
 	defer timer.Stop()
 	for {
@@ -351,7 +353,7 @@ func (s *Service) scanSources(ctx context.Context, list []*Source) {
 }
 
 // scanSource 扫一个来源，新的照片、视频原地导入，返回新导入了几个、是不是从头到尾扫完了。
-// 文件夹读不了（盘没挂上、权限没了）时只记下原因、什么也不动：照片先留着，盘回来后自动恢复
+// 文件夹读不了（盘没挂上）时只记下原因、什么也不动：照片先留着，盘回来后自动恢复。权限没了时照片也留着，但不给看（见 setDenied）
 func (s *Service) scanSource(ctx context.Context, src *Source) (added int, whole bool, err error) {
 	s.scanMu.Lock()
 	defer s.scanMu.Unlock()
@@ -371,12 +373,20 @@ func (s *Service) scanSource(ctx context.Context, src *Source) (added int, whole
 		}
 		path, readOnly, sk, err := s.resolveHost(ctx, name, src.HostPath)
 		switch {
-		case errors.Is(err, ErrHostOffline), errors.Is(err, errNoAccess):
+		case errors.Is(err, errNoAccess):
+			if !src.denied {
+				s.store.setDenied(ctx, src, true)
+				s.gone.hid(ctx, s.store, src.ID)
+			}
+			s.store.finishScan(ctx, src.ID, err.Error())
+			return 0, false, nil
+		case errors.Is(err, ErrHostOffline):
 			s.store.finishScan(ctx, src.ID, err.Error()) // 照片先留着，不动
 			return 0, false, nil
 		case err != nil:
 			return 0, false, err // YesNAS 暂时问不到，下次再扫；上次的结果不变
 		}
+		s.store.setDenied(ctx, src, false)
 		skip = sk
 		if path != src.Path || readOnly != src.ReadOnly {
 			src.Path, src.ReadOnly = path, readOnly
@@ -458,6 +468,71 @@ func (s *Service) scanSource(ctx context.Context, src *Source) (added int, whole
 		s.gone.saw(src.ID, dirs)
 	}
 	return added, err == nil, err
+}
+
+// setDenied 记下来源的主人现在能不能读这个文件夹：不能时里面的照片谁都看不到（见 db.Visible），能了就恢复
+func (s *Store) setDenied(ctx context.Context, src *Source, denied bool) {
+	if src.denied == denied {
+		return
+	}
+	// 顺便更新照片的 updated_at，打开着的网页、手机重新拿到它们
+	_, err := s.db.ExecContext(ctx, `
+		WITH src AS (UPDATE sources SET denied = $2 WHERE id = $1 RETURNING id)
+		UPDATE assets SET updated_at = now() WHERE source_id IN (SELECT id FROM src)`, src.ID, denied)
+	if err != nil {
+		log.Printf("sources: saving the access of %s failed: %v", src.Path, err)
+		return
+	}
+	src.denied = denied
+}
+
+const accessEvery = time.Minute
+
+// watchAccess 每分钟问一次 YesNAS 来源的主人还能不能读：取消了共享的文件夹，里面的照片不等下次扫描就不再给看
+func (s *Service) watchAccess(ctx context.Context) {
+	tick := time.NewTicker(accessEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			s.checkAccess(ctx)
+		}
+	}
+}
+
+func (s *Service) checkAccess(ctx context.Context) {
+	if s.hostCheck == nil {
+		return
+	}
+	list, err := s.store.enabledSources(ctx)
+	if err != nil {
+		log.Printf("sources: listing failed: %v", err)
+		return
+	}
+	for _, src := range list {
+		if src.Auto { // 自己的「照片」文件夹
+			continue
+		}
+		name, err := s.store.userName(ctx, src.OwnerID)
+		if err != nil {
+			continue
+		}
+		a, err := s.hostCheck(ctx, name, src.HostPath)
+		if err != nil {
+			continue // 盘不在、暂时问不到：不变
+		}
+		if was := src.denied; was == a.Read {
+			s.store.setDenied(ctx, src, !a.Read)
+			if !a.Read {
+				s.store.finishScan(ctx, src.ID, errNoAccess.Error())
+				s.gone.hid(ctx, s.store, src.ID)
+			} else {
+				s.kickSources()
+			}
+		}
+	}
 }
 
 func isSkipped(skip []string, path string) bool {

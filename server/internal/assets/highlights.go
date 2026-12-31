@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/wanmory/wanmory/server/internal/auth"
+	"github.com/wanmory/wanmory/server/internal/db"
 	"github.com/wanmory/wanmory/server/internal/httpx"
 )
 
@@ -87,10 +88,10 @@ func (s *Store) Highlights(ctx context.Context, f Filter, limit int, slideshow b
 		shape, order = `true`, takenExpr
 	}
 	query := `WITH pool AS (
-		SELECT id, date_trunc('day', ` + takenExpr + `) AS day, favorite, rating, ` + art + ` AS art
+		SELECT id, date_trunc('day', ` + takenExpr + `) AS day, ` + db.Favorite("assets", f.user()) + ` AS favorite, ` + db.Rating("assets", f.user()) + ` AS rating, ` + art + ` AS art
 		FROM assets` + f.where(&args) + `
 		  AND type = 'image' AND mime_type <> 'image/gif' AND preview_path IS NOT NULL
-		  AND beauty >= 0.5 AND NOT no_highlight
+		  AND beauty >= 0.5 AND NOT ` + db.NoHighlight("assets", f.user()) + `
 		  AND ` + highlightQuality + `
 		  AND ` + shape + `
 		  AND NOT (tags && '{screenshot,document,id}')
@@ -101,7 +102,7 @@ func (s *Store) Highlights(ctx context.Context, f Filter, limit int, slideshow b
 	), best AS (
 		SELECT DISTINCT ON (day) id AS best_id, score AS best_score FROM ranked ORDER BY day, score DESC
 	), top AS (SELECT * FROM best ORDER BY best_score DESC LIMIT $1)
-	SELECT ` + assetColumns + ` FROM assets JOIN top ON top.best_id = assets.id ORDER BY ` + order
+	SELECT ` + assetColumns(ctx) + ` FROM assets JOIN top ON top.best_id = assets.id ORDER BY ` + order
 	list, err := s.query(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -187,7 +188,7 @@ func (s *Service) skipHighlight(w http.ResponseWriter, r *http.Request) {
 		httpx.Error(w, http.StatusNotFound, ErrNotFound.Error())
 		return
 	}
-	if _, err := s.db.ExecContext(r.Context(), `UPDATE assets SET no_highlight = true WHERE id = $1`, req.ID); err != nil {
+	if err := s.store.markOwn(r.Context(), auth.UserID(r.Context()), ids, "no_highlight"); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

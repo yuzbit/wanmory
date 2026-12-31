@@ -69,7 +69,7 @@ func TestSmartRulesSQL(t *testing.T) {
 		{Field: "lens", Op: "includes", Value: "50%_off"},
 	}}
 	var args []any
-	sql := r.SQL(&args)
+	sql := r.SQL(&args, guestID)
 	if !strings.Contains(sql, " OR ") || !strings.HasPrefix(sql, "(") {
 		t.Errorf("any 应该用 OR 连起来: %s", sql)
 	}
@@ -77,7 +77,7 @@ func TestSmartRulesSQL(t *testing.T) {
 		t.Errorf("百分号和下划线要转义，得到 %v", args)
 	}
 	// 翻译不了的条件让整个相册为空，而不是查出所有照片
-	if got := (SmartRules{Match: "all", Rules: []Rule{{Field: "nope"}}}).SQL(&args); got != "false" {
+	if got := (SmartRules{Match: "all", Rules: []Rule{{Field: "nope"}}}).SQL(&args, guestID); got != "false" {
 		t.Errorf("得到 %s", got)
 	}
 }
@@ -87,7 +87,7 @@ func TestSmartRulesMultipleValues(t *testing.T) {
 	sql := SmartRules{Match: "all", TZ: "UTC", Rules: []Rule{
 		{Field: "lens", Op: "includes", Values: []string{"24mm", " ", "55mm"}},
 		{Field: "camera", Op: "is_not", Values: []string{"A", "B"}},
-	}}.SQL(&args)
+	}}.SQL(&args, guestID)
 	if len(args) != 4 || !strings.Contains(sql, " OR ") || strings.Count(sql, "<>") != 2 {
 		t.Errorf("包含多个值用 OR、不是多个值用 AND，空值跳过: %s %v", sql, args)
 	}
@@ -172,7 +172,7 @@ func TestSmartRulesAI(t *testing.T) {
 			t.Fatal(err)
 		}
 		var args []any
-		rows, err := tx.QueryContext(ctx, `SELECT right(original_path, 1) FROM assets WHERE original_path LIKE '/smart-ai/%' AND `+rules.SQL(&args), args...)
+		rows, err := tx.QueryContext(ctx, `SELECT right(original_path, 1) FROM assets WHERE original_path LIKE '/smart-ai/%' AND `+rules.SQL(&args, guestID), args...)
 		if err != nil {
 			t.Fatal(c.rule, err)
 		}

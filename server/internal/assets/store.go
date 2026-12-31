@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/wanmory/wanmory/server/internal/auth"
 	"github.com/wanmory/wanmory/server/internal/db"
 	"github.com/wanmory/wanmory/server/internal/geo"
 )
@@ -41,18 +42,23 @@ func NewStore(db *sql.DB) *Store {
 }
 
 // 拍摄参数直接从 exif 列里取，ExifTool 用 -n 读出来的都是原始数字，取出来是字符串，在 Go 里转换。
-const assetColumns = `id, type, original_path, file_size, file_mtime, checksum, mime_type,
+// 收藏、星级、删除时间是在看的人（ctx 里登录的）看来的，见 db.Favorite；没有登录的人（后台任务、访客）时是主人的
+func assetColumns(ctx context.Context) string {
+	u := `'` + auth.UserID(ctx).String() + `'::uuid`
+	return `id, type, original_path, file_size, file_mtime, checksum, mime_type,
 	width, height, duration_ms, taken_at, latitude, longitude, thumbnail_path, preview_path, created_at,
 	exif->>'Make', exif->>'Model', COALESCE(exif->>'LensModel', exif->>'Lens'),
 	exif->>'ExposureTime', exif->>'FNumber', exif->>'ISO', exif->>'FocalLength', exif->>'FocalLengthIn35mmFormat',
 	exif->>'ExposureCompensation',
-	COALESCE(taken_offset, exif->>'OffsetTimeOriginal', exif->>'OffsetTime'), favorite, rating, hidden, deleted_at,
+	COALESCE(taken_offset, exif->>'OffsetTimeOriginal', exif->>'OffsetTime'), ` +
+		db.Favorite("assets", u) + `, ` + db.Rating("assets", u) + `, ` + db.Hidden("assets", u) + `, ` + db.DeletedAt("assets", u) + `,
 	description, array_to_json(edited)::text, beauty, place_name,
 	(SELECT json_build_object('city', g.city, 'state', g.state, 'country', g.country,
 	        'city_en', g.city_en, 'state_en', g.state_en, 'country_code', g.country_code)::text
 	 FROM geo_places g WHERE g.key = ` + geo.KeyExpr + ` AND g.city IS NOT NULL),
-	uploaded_by, (SELECT name FROM users u WHERE u.id = uploaded_by), hidden_by, favorited_at,
+	uploaded_by, (SELECT name FROM users u WHERE u.id = uploaded_by), hidden_by, ` + db.FavoritedAt("assets", u) + `,
 	array_to_json(guessed)::text, COALESCE(blur, '')`
+}
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -163,12 +169,12 @@ func (s *Store) Create(ctx context.Context, tx *sql.Tx, a *Asset) error {
 
 // Get 按 ID 取一张照片，删除了的也取得到：「最近删除」里还要显示缩略图，恢复后也要接着处理。
 func (s *Store) Get(ctx context.Context, id uuid.UUID) (*Asset, error) {
-	return scanAsset(s.db.QueryRowContext(ctx, `SELECT `+assetColumns+` FROM assets WHERE id = $1`, id))
+	return scanAsset(s.db.QueryRowContext(ctx, `SELECT `+assetColumns(ctx)+` FROM assets WHERE id = $1`, id))
 }
 
 // GetMany 按 ID 取多张照片（删除了的也取），按时间线从新到旧排；不存在的 ID 跳过。
 func (s *Store) GetMany(ctx context.Context, ids []uuid.UUID) ([]*Asset, error) {
-	return s.query(ctx, `SELECT `+assetColumns+` FROM assets WHERE id = ANY($1::uuid[])
+	return s.query(ctx, `SELECT `+assetColumns(ctx)+` FROM assets WHERE id = ANY($1::uuid[])
 		ORDER BY `+takenExpr+` DESC, id DESC`, uuidStrings(ids))
 }
 
@@ -184,7 +190,7 @@ func uuidStrings(ids []uuid.UUID) []string {
 // FindByChecksum 按文件内容查找已有的照片，用来避免重复上传。
 func (s *Store) FindByChecksum(ctx context.Context, sum []byte) (*Asset, error) {
 	return scanAsset(s.db.QueryRowContext(ctx,
-		`SELECT `+assetColumns+` FROM assets WHERE checksum = $1 AND deleted_at IS NULL LIMIT 1`, sum))
+		`SELECT `+assetColumns(ctx)+` FROM assets WHERE checksum = $1 AND deleted_at IS NULL LIMIT 1`, sum))
 }
 
 // FindByChecksumFor 和 FindByChecksum 一样，但只找 user 本来就看得到（也没被别人隐藏）的照片，上传查重用。
@@ -192,7 +198,7 @@ func (s *Store) FindByChecksum(ctx context.Context, sum []byte) (*Asset, error) 
 // 也等于能试出「家里有没有人存了这张」。这时另存一份，归上传的人
 func (s *Store) FindByChecksumFor(ctx context.Context, sum []byte, user uuid.UUID) (*Asset, error) {
 	return scanAsset(s.db.QueryRowContext(ctx, `
-		SELECT `+assetColumns+` FROM assets
+		SELECT `+assetColumns(ctx)+` FROM assets
 		WHERE checksum = $1 AND deleted_at IS NULL AND (NOT hidden OR hidden_by = $2) AND `+db.Visible("assets", "$2")+`
 		ORDER BY uploaded_by = $2 DESC NULLS LAST LIMIT 1`, sum, user))
 }
@@ -252,9 +258,9 @@ const (
 )
 
 var scopeConditions = map[Scope]string{
-	ScopeNormal:  `deleted_at IS NULL AND NOT hidden`,
-	ScopeHidden:  `deleted_at IS NULL AND hidden`,
-	ScopeDeleted: `deleted_at IS NOT NULL`,
+	ScopeNormal: `deleted_at IS NULL AND NOT hidden`,
+	ScopeHidden: `deleted_at IS NULL AND hidden`,
+	// ScopeDeleted 各人不一样，见 Filter.scope
 }
 
 // Filter 是照片列表的排序和筛选，对应网页左侧的各个分类。
@@ -284,6 +290,7 @@ type Filter struct {
 	Uploaders  []uuid.UUID // 只要这几个人传的；空的是都要
 	matches    []uuid.UUID // Query 搜到的照片（resolve 填）
 	smart      *SmartRules // 相册是自动同步的智能相册时，按它的条件筛（resolveAlbum 填）
+	smartOf    albumAccess // 这个智能相册是谁的、共享没有，见 smartIn（resolveAlbum 填）
 	ownPrivate bool        // 相册是 User 自己的私有相册（resolveAlbum 填）
 	blocked    bool        // 相册是别人的私有相册，User 看不到（resolveAlbum 填）
 	// 只要拍摄时间在 [From, To) 之间的，网页上在日历里点了某年、某月、某天时用。为空表示不限
@@ -432,7 +439,7 @@ func (f Filter) dateExpr() string {
 	case OrderAdded:
 		return "created_at"
 	case OrderFavorited:
-		return "COALESCE(favorited_at, created_at)"
+		return f.favoritedExpr()
 	}
 	return takenExpr
 }
@@ -451,27 +458,39 @@ func (f Filter) sortExpr() string {
 	case OrderAdded:
 		return "created_at"
 	case OrderDeleted:
-		return "deleted_at"
+		return db.DeletedAt("assets", f.user())
 	case OrderFavorited:
-		return "COALESCE(favorited_at, created_at)" // 没收藏的（不在「收藏」里时）按上传时间
+		return f.favoritedExpr()
 	}
 	return takenExpr
 }
 
+// user 是看的人，直接写进 SQL 里（uuid 只有十六进制和横线）
+func (f Filter) user() string { return `'` + f.User.String() + `'::uuid` }
+
+// favoritedExpr：没收藏的（不在「收藏」里时）按上传时间
+func (f Filter) favoritedExpr() string {
+	return "COALESCE(" + db.FavoritedAt("assets", f.user()) + ", created_at)"
+}
+
+// scope 是只看哪一部分、看不看得到（见 db.Visible）的条件。「最近删除」里是自己删掉的：自己传的，和别人的里面自己不要的
+func (f Filter) scope() string {
+	if f.Scope == ScopeDeleted {
+		return db.Trashed("assets", f.user()) + ` AND ` + db.Reachable("assets", f.user())
+	}
+	return scopeConditions[f.Scope] + ` AND ` + db.Visible("assets", f.user())
+}
+
 // where 返回筛选条件的 WHERE 子句，参数追加到 args 里。
 func (f Filter) where(args *[]any) string {
-	sql := ` WHERE ` + scopeConditions[f.Scope]
+	sql := ` WHERE ` + f.scope() // 只有自己看得到的：自己传的、别人分享给自己的、全家共用的
 	// 自己的私有相册、人物页、足迹（城市、地图范围）里，自己隐藏了的照片照样显示（别人看不到，见 faces.visibleTo）
 	if f.Scope == ScopeNormal && (f.ownPrivate || f.Person != nil || f.City != nil || f.Near != nil || f.Country != "") && f.User != uuid.Nil {
-		*args = append(*args, f.User)
-		sql = fmt.Sprintf(` WHERE deleted_at IS NULL AND (NOT hidden OR hidden_by = $%d)`, len(*args))
+		sql = ` WHERE deleted_at IS NULL AND (NOT hidden OR hidden_by = ` + f.user() + `) AND ` + db.Visible("assets", f.user())
 	}
 	if f.blocked { // 看的是别人的私有相册：什么都没有
 		sql += ` AND false`
 	}
-	// 只有自己看得到的：自己传的、别人分享给自己的、全家共用的（见 db.Visible）
-	*args = append(*args, f.User)
-	sql += ` AND ` + db.Visible("assets", fmt.Sprintf("$%d", len(*args)))
 	if f.Scope == ScopeHidden { // 每个人的「已隐藏」只有自己隐藏的；隐藏的照片别人哪里都看不到（ScopeNormal 本来就不要）
 		*args = append(*args, f.User)
 		sql += fmt.Sprintf(` AND hidden_by = $%d`, len(*args))
@@ -480,7 +499,7 @@ func (f Filter) where(args *[]any) string {
 		sql += ` AND ` + recentCondition
 	}
 	if f.Favorite {
-		sql += ` AND favorite`
+		sql += ` AND ` + db.Favorite("assets", f.user())
 	}
 	if len(f.Uploaders) > 0 {
 		*args = append(*args, uuidStrings(f.Uploaders))
@@ -524,10 +543,10 @@ func (f Filter) where(args *[]any) string {
 	}
 	if len(f.Ratings) > 0 {
 		*args = append(*args, f.Ratings)
-		sql += fmt.Sprintf(` AND rating = ANY($%d)`, len(*args))
+		sql += fmt.Sprintf(` AND %s = ANY($%d)`, db.Rating("assets", f.user()), len(*args))
 	}
 	if f.smart != nil {
-		sql += ` AND ` + f.smart.SQL(args)
+		sql += ` AND ` + smartIn(args, f.smart, *f.Album, f.smartOf, f.User)
 	} else if f.Album != nil {
 		*args = append(*args, *f.Album)
 		sql += ` AND ` + fmt.Sprintf(albumCondition, len(*args))
@@ -594,7 +613,7 @@ func (s *Store) Page(ctx context.Context, f Filter, after *Cursor, limit int) (l
 		return nil, nil, err
 	}
 	args := []any{limit + 1} // 多取一张，判断后面还有没有
-	query := `SELECT ` + assetColumns + ` FROM assets` + f.where(&args)
+	query := `SELECT ` + assetColumns(ctx) + ` FROM assets` + f.where(&args)
 	if after != nil {
 		args = append(args, after.Time, after.ID)
 		cmp := "<"
@@ -700,7 +719,8 @@ func (s *Store) DateCounts(ctx context.Context, f Filter, unit DateUnit, tz stri
 // 只给 ID 和「隐藏了」，网页据此拿掉，不带拍摄时间、地点这些内容。
 func (s *Store) ChangedSince(ctx context.Context, user uuid.UUID, since time.Time, album *uuid.UUID, limit int) ([]*Asset, error) {
 	args := []any{since, limit, user}
-	query := `SELECT ` + assetColumns + ` FROM assets WHERE updated_at > $1 AND ` + db.Visible("assets", "$3")
+	query := `SELECT ` + assetColumns(ctx) + ` FROM assets
+		WHERE (updated_at > $1 OR id IN (SELECT asset_id FROM asset_marks WHERE user_id = $3 AND updated_at > $1)) AND ` + db.Reachable("assets", "$3")
 	if album != nil {
 		f := Filter{Album: album, User: user}
 		if err := s.resolve(ctx, &f); err != nil {
@@ -710,7 +730,7 @@ func (s *Store) ChangedSince(ctx context.Context, user uuid.UUID, since time.Tim
 			return []*Asset{}, nil
 		}
 		if f.smart != nil {
-			query += ` AND ` + f.smart.SQL(&args)
+			query += ` AND ` + smartIn(&args, f.smart, *album, f.smartOf, user)
 		} else {
 			args = append(args, *album)
 			query += ` AND ` + fmt.Sprintf(albumCondition, len(args))
@@ -777,22 +797,6 @@ func (s *Store) UpdateMetadata(ctx context.Context, id uuid.UUID, m Metadata) er
 	return err
 }
 
-// UpdateMarks 修改收藏和星级，传 nil 的不改。会更新 updated_at，其他打开着的网页通过增量刷新拿到变化。
-func (s *Store) UpdateMarks(ctx context.Context, id uuid.UUID, favorite *bool, rating *int) error {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE assets SET favorite = COALESCE($2, favorite), rating = COALESCE($3, rating),
-		       favorited_at = CASE WHEN $2::boolean IS NULL THEN favorited_at WHEN $2 THEN COALESCE(favorited_at, now()) END,
-		       updated_at = now()
-		WHERE id = $1 AND deleted_at IS NULL`, id, favorite, rating)
-	if err != nil {
-		return err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
 // Patch 是批量修改的内容，为空的字段不改。
 type Patch struct {
 	Favorite *bool `json:"favorite"`
@@ -804,41 +808,88 @@ type Patch struct {
 // ErrNotYours 是要隐藏别人传的照片：隐藏的照片别人都看不到，只能隐藏自己传的
 var ErrNotYours = errors.New("只能隐藏自己上传的照片")
 
-// ErrNotYourDelete 是要删除（或恢复、永久删除）别人传的照片：每个人只能删自己的，管理员也一样
-var ErrNotYourDelete = errors.New("只能删除自己上传的内容。")
+// ErrNotYourInfo 是要改别人照片的拍摄时间、地点、说明：这些是照片本身的，只有主人能改
+var ErrNotYourInfo = errors.New("只有照片的主人能改拍摄时间、地点和说明")
 
-// othersCount 是 ids 里有几张不是 user 传的
-func (s *Store) othersCount(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (int, error) {
+// mark 改一张照片的收藏、星级（各人是各人的，见 UpdateMany）
+func (s *Store) mark(ctx context.Context, user, id uuid.UUID, p Patch) error {
+	n, err := s.UpdateMany(ctx, user, []uuid.UUID{id}, p)
+	if err == nil && n == 0 {
+		return ErrNotFound
+	}
+	return err
+}
+
+// splitMine 把 ids 分成 user 自己传的和别人的（包括没有主人、全家共用的）；不存在的去掉
+func (s *Store) splitMine(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (mine, others []uuid.UUID, err error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT id, uploaded_by IS NOT DISTINCT FROM $2::uuid FROM assets WHERE id = ANY($1::uuid[])`, uuidStrings(ids), user)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id uuid.UUID
+		var own bool
+		if err := rows.Scan(&id, &own); err != nil {
+			return nil, nil, err
+		}
+		if own {
+			mine = append(mine, id)
+		} else {
+			others = append(others, id)
+		}
+	}
+	return mine, others, rows.Err()
+}
+
+// CanEditInfo 检查这些照片的拍摄时间、地点、说明 user 能不能改：自己传的，和没有主人的
+func (s *Store) CanEditInfo(ctx context.Context, user uuid.UUID, ids []uuid.UUID) error {
 	var n int
 	err := s.db.QueryRowContext(ctx, `
-		SELECT count(*) FROM assets WHERE id = ANY($1::uuid[]) AND uploaded_by IS DISTINCT FROM $2`,
+		SELECT count(*) FROM assets WHERE id = ANY($1::uuid[]) AND uploaded_by IS NOT NULL AND uploaded_by <> $2`,
 		uuidStrings(ids), user).Scan(&n)
-	return n, err
+	if err == nil && n > 0 {
+		return ErrNotYourInfo
+	}
+	return err
 }
 
 // UpdateMany 批量修改照片，返回实际改到的张数。删除过的照片只能恢复，不能改别的。
-// user 是谁在改：隐藏只能隐藏他自己传的（有别人的就整批不改，返回 ErrNotYours），取消隐藏只改他自己隐藏的；
-// 删除、恢复也只能是自己传的，管理员（admin）可以删任何人的（有别人的就整批不改，返回 ErrNotYourDelete）
-func (s *Store) UpdateMany(ctx context.Context, user uuid.UUID, admin bool, ids []uuid.UUID, p Patch) (int64, error) {
-	if p.Deleted != nil && !admin {
-		if n, err := s.othersCount(ctx, user, ids); err != nil {
+// user 是谁在改。自己传的改在照片上；别人的（分享给自己的、全家共用的）只改自己的记号（asset_marks），
+// 收藏、星级、删除都不影响别人。隐藏只能隐藏自己传的（有别人的就整批不改，返回 ErrNotYours），取消隐藏只改自己隐藏的
+func (s *Store) UpdateMany(ctx context.Context, user uuid.UUID, ids []uuid.UUID, p Patch) (int64, error) {
+	mine, others, err := s.splitMine(ctx, user, ids)
+	if err != nil {
+		return 0, err
+	}
+	if p.Hidden != nil && *p.Hidden && len(others) > 0 {
+		return 0, ErrNotYours
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var n int64
+	if len(mine) > 0 {
+		if n, err = updateMine(ctx, tx, user, mine, p); err != nil {
 			return 0, err
-		} else if n > 0 {
-			return 0, ErrNotYourDelete
 		}
 	}
-	if p.Hidden != nil && *p.Hidden {
-		var others int
-		if err := s.db.QueryRowContext(ctx, `
-			SELECT count(*) FROM assets WHERE id = ANY($1::uuid[]) AND uploaded_by IS DISTINCT FROM $2`,
-			uuidStrings(ids), user).Scan(&others); err != nil {
+	if len(others) > 0 && (p.Favorite != nil || p.Rating != nil || p.Deleted != nil) {
+		m, err := updateMarks(ctx, tx, user, others, p)
+		if err != nil {
 			return 0, err
 		}
-		if others > 0 {
-			return 0, ErrNotYours
-		}
+		n += m
 	}
-	res, err := s.db.ExecContext(ctx, `
+	return n, tx.Commit()
+}
+
+// updateMine 改 user 自己传的照片
+func updateMine(ctx context.Context, tx *sql.Tx, user uuid.UUID, ids []uuid.UUID, p Patch) (int64, error) {
+	res, err := tx.ExecContext(ctx, `
 		UPDATE assets SET
 			favorite = COALESCE($2, favorite),
 			favorited_at = CASE WHEN $2::boolean IS NULL THEN favorited_at WHEN $2 THEN COALESCE(favorited_at, now()) END,
@@ -860,6 +911,71 @@ func (s *Store) UpdateMany(ctx context.Context, user uuid.UUID, admin bool, ids 
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// updateMarks 改 user 在别人照片上的记号
+func updateMarks(ctx context.Context, tx *sql.Tx, user uuid.UUID, ids []uuid.UUID, p Patch) (int64, error) {
+	if p.Deleted != nil && !*p.Deleted {
+		// 全家共用的，以前可能是从大家那里删掉的，谁都可以恢复
+		if _, err := tx.ExecContext(ctx, `UPDATE assets SET deleted_at = NULL, updated_at = now()
+			WHERE id = ANY($1::uuid[]) AND uploaded_by IS NULL AND deleted_at IS NOT NULL`, uuidStrings(ids)); err != nil {
+			return 0, err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `
+		INSERT INTO asset_marks AS m (asset_id, user_id, favorite, favorited_at, rating, removed_at)
+		SELECT id, $2, COALESCE($3::boolean, false), CASE WHEN $3::boolean THEN now() END, COALESCE($4::smallint, 0),
+		       CASE WHEN $5::boolean THEN now() END
+		FROM assets WHERE id = ANY($1::uuid[])
+		ON CONFLICT (user_id, asset_id) DO UPDATE SET
+			favorite = COALESCE($3::boolean, m.favorite),
+			favorited_at = CASE WHEN $3::boolean IS NULL THEN m.favorited_at WHEN $3::boolean THEN COALESCE(m.favorited_at, now()) END,
+			rating = COALESCE($4::smallint, m.rating),
+			removed_at = CASE WHEN $5::boolean IS NULL THEN m.removed_at WHEN $5::boolean THEN COALESCE(m.removed_at, now()) END,
+			updated_at = now()
+		WHERE NOT m.gone AND (m.removed_at IS NULL OR $5::boolean IS NOT NULL)`,
+		uuidStrings(ids), user, p.Favorite, p.Rating, p.Deleted)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// markOwn 打开一个只管自己的开关：column 是 burst_reviewed 或 no_highlight，assets 和 asset_marks 里同名
+func (s *Store) markOwn(ctx context.Context, user uuid.UUID, ids []uuid.UUID, column string) error {
+	mine, others, err := s.splitMine(ctx, user, ids)
+	if err != nil {
+		return err
+	}
+	if len(mine) > 0 {
+		if _, err := s.db.ExecContext(ctx, `UPDATE assets SET `+column+` = true, updated_at = now() WHERE id = ANY($1::uuid[])`, uuidStrings(mine)); err != nil {
+			return err
+		}
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	_, err = s.db.ExecContext(ctx, `
+		INSERT INTO asset_marks (asset_id, user_id, `+column+`) SELECT unnest($1::uuid[]), $2, true
+		ON CONFLICT (user_id, asset_id) DO UPDATE SET `+column+` = true, updated_at = now()`, uuidStrings(others), user)
+	return err
+}
+
+// Dismiss 把 user 删掉的、别人的照片从他的「最近删除」里也去掉：对他来说不再有这张，照片和文件不动。
+// ids 为空时是全部，不为空时只是这些（不在「最近删除」里的跳过）。返回几张
+func (s *Store) Dismiss(ctx context.Context, user uuid.UUID, ids []uuid.UUID) (int, error) {
+	query := `UPDATE asset_marks SET gone = true, updated_at = now() WHERE user_id = $1 AND removed_at IS NOT NULL AND NOT gone`
+	args := []any{user}
+	if len(ids) > 0 {
+		args = append(args, uuidStrings(ids))
+		query += ` AND asset_id = ANY($2::uuid[])`
+	}
+	res, err := s.db.ExecContext(ctx, query, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // SetUploader 记下照片是谁传的。重复上传已有的照片（dup）不改原来的上传者：别人传过的，等于分享给了
@@ -913,7 +1029,7 @@ func (s *Store) Stats(ctx context.Context, user uuid.UUID) (Stats, error) {
 			count(*) FILTER (WHERE a.thumbnail_path IS NULL AND f.asset_id IS NOT NULL),
 			count(*) FILTER (WHERE NOT a.hidden AND a.`+recentCondition+`),
 			(SELECT count(*) FROM jobs WHERE type = 'clip' AND status IN ('pending', 'running')),
-			(SELECT count(*) FROM assets WHERE deleted_at IS NOT NULL AND `+db.Visible("assets", "$1")+`)
+			(SELECT count(*) FROM assets WHERE `+db.Trashed("assets", "$1")+` AND `+db.Reachable("assets", "$1")+`)
 		FROM assets a LEFT JOIN failed f ON f.asset_id = a.id
 		WHERE a.deleted_at IS NULL AND `+db.Visible("a", "$1"), user,
 	).Scan(&st.Total, &st.Hidden, &st.Processing, &st.Failed, &st.Recent, &st.ClipQueued, &st.Deleted)
@@ -922,8 +1038,8 @@ func (s *Store) Stats(ctx context.Context, user uuid.UUID) (Stats, error) {
 	}
 
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT rating, count(*), count(*) FILTER (WHERE favorite)
-		FROM assets WHERE `+scopeConditions[ScopeNormal]+` AND `+db.Visible("assets", "$1")+` GROUP BY rating`, user)
+		SELECT `+db.Rating("assets", "$1")+`, count(*), count(*) FILTER (WHERE `+db.Favorite("assets", "$1")+`)
+		FROM assets WHERE `+scopeConditions[ScopeNormal]+` AND `+db.Visible("assets", "$1")+` GROUP BY 1`, user)
 	if err != nil {
 		return st, err
 	}

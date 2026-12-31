@@ -1,4 +1,16 @@
-import { Download, Ellipsis, ImageIcon, Lock, Pencil, Settings2, Trash2, Users } from 'lucide-react'
+import {
+  Download,
+  Ellipsis,
+  ImageIcon,
+  Lock,
+  Pencil,
+  Settings2,
+  Trash2,
+  UserRoundCheck,
+  UserRoundPlus,
+  UserRoundX,
+  Users,
+} from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { MenuItem, menuPad } from '@/components/ui/Popover'
@@ -6,7 +18,8 @@ import Tooltip from '@/components/ui/Tooltip'
 import { useAnchorPosition } from '@/hooks/useAnchorPosition'
 import { type Album, canManageAlbum, downloadAlbum } from '@/lib/api'
 import { cx } from '@/lib/cx'
-import { askDelete } from '@/lib/dialog'
+import { askConfirm, askDelete } from '@/lib/dialog'
+import { setJoin } from '@/lib/joinAlbum'
 import { useCurrentUser } from '@/lib/session'
 import { t as tr } from '@/i18n'
 
@@ -15,7 +28,8 @@ import { t as tr } from '@/i18n'
 // 关着时按钮只在鼠标移到这一行、或者正在看这个相册时出现（visible）。
 // 相册页的卡片上右键时，同一个菜单出现在鼠标的位置（contextAt），多一项「修改封面」（onChangeCover）。
 // 「下载相册」把整个相册打包成 zip，登录的人都能用（访客不能下载）。
-// 改名、删除、私有 / 共享（onPrivacy）只有能管这个相册的人看得到（见 canManageAlbum），别人的共享相册只能换封面
+// 改名、删除、私有 / 共享（onPrivacy）只有能管这个相册的人看得到（见 canManageAlbum），别人的共享相册可以从自己这里移除，
+// 是自动同步的智能相册时还可以「自动加入我的照片」（见 setJoin），改了调 onJoined
 export default function AlbumMenu({
   album,
   visible,
@@ -23,6 +37,7 @@ export default function AlbumMenu({
   onDelete,
   onChangeCover,
   onPrivacy,
+  onJoined,
   contextAt,
   onContextClose,
 }: {
@@ -32,6 +47,7 @@ export default function AlbumMenu({
   onDelete: () => void
   onChangeCover?: () => void
   onPrivacy?: () => void
+  onJoined?: () => void
   contextAt?: { x: number; y: number } | null // 右键的位置：给了就在这里打开菜单
   onContextClose?: () => void
 }) {
@@ -166,6 +182,43 @@ export default function AlbumMenu({
                   }}
                 />
               </>
+            )}
+            {album.join && onJoined && (
+              <MenuItem
+                icon={album.join === 'on' ? UserRoundCheck : UserRoundPlus}
+                label={album.join === 'paused' ? tr('确认新条件') : tr('自动加入我的照片')}
+                hint={album.join === 'on' ? tr('已开启') : undefined}
+                onClick={async () => {
+                  close()
+                  if (await setJoin(album, album.join !== 'on')) onJoined()
+                }}
+              />
+            )}
+            {album.join === 'paused' && onJoined && (
+              <MenuItem
+                icon={UserRoundX}
+                label={tr('停止加入')}
+                onClick={async () => {
+                  close()
+                  if (await setJoin(album, false)) onJoined()
+                }}
+              />
+            )}
+            {!manage && !guest && album.owner && (
+              <MenuItem
+                icon={Trash2}
+                label={tr('从我的相册移除')}
+                danger
+                onClick={async () => {
+                  close()
+                  const ok = await askConfirm(tr('移除「{name}」？', { name: album.name }), {
+                    message: tr('只从你的相册里移除，不影响其他人'),
+                    confirmLabel: tr('移除'),
+                    danger: true,
+                  })
+                  if (ok) onDelete()
+                }}
+              />
             )}
           </div>,
           document.body,

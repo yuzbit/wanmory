@@ -7,6 +7,7 @@ import { cx } from '@/lib/cx'
 import { browserTimeZone, complete, defaultRule } from '@/lib/smartRules'
 import TextField from '@/components/ui/TextField'
 import Checkbox from '@/components/ui/Checkbox'
+import InviteOption from './InviteOption'
 import SharingPicker from './SharingPicker'
 import SmartRulesEditor from './SmartRulesEditor'
 import { t } from '@/i18n'
@@ -15,7 +16,7 @@ import { t } from '@/i18n'
 // 新建时先选「普通相册」还是「智能相册」。智能相册要填条件（见 SmartRulesEditor），
 // 下面实时显示有多少项符合；勾上「自动同步」，以后新增的照片只要符合条件就自动出现在相册里。
 // 名字（智能相册还有条件）下面是权限设置：所有人、指定成员还是仅自己（见 SharingPicker），默认共享给所有人，私有时可以同时隐藏我传的照片；
-// 建好后在相册的「权限设置」里改。智能相册的「自动同步」在权限设置下面。
+// 建好后在相册的「权限设置」里改。智能相册的「自动同步」在权限设置下面，共享的还可以邀请成员自动加入照片（见 InviteOption）。
 // 回车确定，Esc 或点外面取消；保存失败时把错误写在下面，不关闭。
 export default function AlbumDialog({
   album,
@@ -40,6 +41,7 @@ export default function AlbumDialog({
   )
   const [autoSync, setAutoSync] = useState(album?.auto_sync ?? true)
   const [sharing, setSharing] = useState<Sharing>({ private: false, members: [] })
+  const [invite, setInvite] = useState(false)
   const [hideMine, setHideMine] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -70,7 +72,13 @@ export default function AlbumDialog({
       await onSubmit(
         name.trim(),
         smart ? { rules: { ...rules, tz: browserTimeZone() }, auto_sync: autoSync } : undefined,
-        editing ? undefined : { ...sharing, hide_mine: sharing.private && hideMine },
+        editing
+          ? undefined
+          : {
+              ...sharing,
+              hide_mine: sharing.private && hideMine,
+              invite: invite && smart && autoSync && !sharing.private,
+            },
       )
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -204,6 +212,9 @@ export default function AlbumDialog({
                 </span>
               </span>
             </label>
+            {!editing && autoSync && !sharing.private && (
+              <InviteOption members={sharing.members} checked={invite} onChange={setInvite} className="mt-4" />
+            )}
           </>
         )}
 

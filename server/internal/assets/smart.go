@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wanmory/wanmory/server/internal/db"
 	"github.com/wanmory/wanmory/server/internal/geo"
 )
 
@@ -103,7 +104,7 @@ var smartFields = map[string]struct {
 
 // photoFlags 是「照片 是 …」可以选的类型
 var photoFlags = map[string]string{
-	"favorite":   `favorite`,
+	"favorite":   `favorite`, // 各人的不一样，见 Rule.sql
 	"video":      `type = 'video'`,
 	"raw":        `lower(original_path) ~ '\.(dng|arw|cr2|cr3|nef|nrw|orf|raf|rw2|pef|srw|3fr|iiq)$'`,
 	"screenshot": `(original_path ILIKE '%screenshot%' OR original_path ILIKE '%截屏%' OR original_path ILIKE '%屏幕快照%' OR exif->>'UserComment' = 'Screenshot')`,
@@ -129,6 +130,9 @@ var flashFired = fmt.Sprintf(`(COALESCE(%s, 0)::int %% 2 = 1)`, numeric(`exif->>
 
 var intervalUnits = map[string]string{"day": "days", "week": "weeks", "month": "months", "year": "years"}
 
+// guestID 是没有人（访客）：只检查条件、不查照片时用
+const guestID = `'00000000-0000-0000-0000-000000000000'::uuid`
+
 // Validate 检查条件都认得、值格式都对。保存和预览前调用
 func (r SmartRules) Validate() error {
 	if r.Match != "all" && r.Match != "any" {
@@ -142,23 +146,23 @@ func (r SmartRules) Validate() error {
 	}
 	var args []any
 	for _, rule := range r.Rules {
-		if _, err := rule.sql(&args, r.TZ); err != nil {
+		if _, err := rule.sql(&args, r.TZ, guestID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// SQL 把全部条件翻译成一个 SQL 条件（带括号），参数追加到 args。先 Validate 过才调用；
+// SQL 把全部条件翻译成一个 SQL 条件（带括号），参数追加到 args。收藏、星级按 by（SQL 表达式，一般是相册主人）的算。先 Validate 过才调用；
 // 万一有翻译不了的条件，整个条件当作「不满足」，不会查出不该有的照片
-func (r SmartRules) SQL(args *[]any) string {
+func (r SmartRules) SQL(args *[]any, by string) string {
 	join := " AND "
 	if r.Match == "any" {
 		join = " OR "
 	}
 	parts := make([]string, 0, len(r.Rules))
 	for _, rule := range r.Rules {
-		s, err := rule.sql(args, r.TZ)
+		s, err := rule.sql(args, r.TZ, by)
 		if err != nil {
 			return "false"
 		}
@@ -170,7 +174,7 @@ func (r SmartRules) SQL(args *[]any) string {
 	return "(" + strings.Join(parts, join) + ")"
 }
 
-func (rule Rule) sql(args *[]any, tz string) (string, error) {
+func (rule Rule) sql(args *[]any, tz, by string) (string, error) {
 	field, ok := smartFields[rule.Field]
 	if !ok {
 		return "", fmt.Errorf("不认识的字段: %s", rule.Field)
@@ -282,7 +286,7 @@ func (rule Rule) sql(args *[]any, tz string) (string, error) {
 		if cmp == "" {
 			return bad()
 		}
-		return fmt.Sprintf("rating %s %s", cmp, arg(n)), nil
+		return fmt.Sprintf("%s %s %s", db.Rating("assets", by), cmp, arg(n)), nil
 
 	case kindFlag:
 		var cond string
@@ -293,6 +297,9 @@ func (rule Rule) sql(args *[]any, tz string) (string, error) {
 			cond = flashFired
 		} else if cond, ok = photoFlags[rule.Value]; !ok {
 			return "", fmt.Errorf("不认识的照片类型: %s", rule.Value)
+		}
+		if rule.Value == "favorite" && rule.Field != "flash" {
+			cond = db.Favorite("assets", by)
 		}
 		switch rule.Op {
 		case "is":

@@ -1,8 +1,9 @@
 import DialogButton from '@/components/ui/DialogButton'
-import { Image, Lock, Trash2 } from 'lucide-react'
+import { Trash2 } from 'lucide-react'
 import type { Asset } from '@/lib/api'
 import { cx } from '@/lib/cx'
 import { deleteText } from '@/lib/deleteText'
+import { useCurrentUser } from '@/lib/session'
 import DeleteIllustration from './DeleteIllustration'
 import { t } from '@/i18n'
 
@@ -15,7 +16,6 @@ export default function DeleteConfirm({
   total,
   permanent,
   align = 'center',
-  blocked,
   onConfirm,
   onClose,
 }: {
@@ -23,11 +23,11 @@ export default function DeleteConfirm({
   total?: number // 一共几张：全部删除时还有没加载的，按这个数说
   permanent?: boolean
   align?: 'center' | 'end' // end：右边和按钮对齐，按钮靠近窗口右边时用
-  blocked?: boolean // 成员选了别人传的照片：换成「照片加锁」的图标、说明和一个「知道了」，没有删除按钮
   onConfirm: () => void
   onClose: () => void
 }) {
-  const text = deleteText(assets, total, permanent)
+  const { user } = useCurrentUser()
+  const text = deleteText(assets, user.id, total, permanent)
 
   return (
     <div
@@ -38,57 +38,30 @@ export default function DeleteConfirm({
         align === 'center' ? 'left-1/2 -translate-x-1/2' : 'right-0',
       )}
     >
-      {blocked ? (
-        <div className="px-5 pt-5 pb-4">
-          {/* 照片加一把小锁：说明这张不归你删 */}
-          <div className="relative mx-auto grid size-13 place-items-center rounded-2xl bg-fg/[0.08]">
-            <Image className="size-7 text-fg/85" strokeWidth={1.5} />
-            <span className="absolute right-2 bottom-2 grid size-4.5 place-items-center rounded-[5px] bg-rose-300 ring-2 ring-surface">
-              <Lock className="size-3 text-black/75" strokeWidth={2.4} />
-            </span>
-          </div>
-          <h2 id="delete-title" className="mt-3 text-heading font-semibold">
-            {text.blocked}
-          </h2>
-          <p className="mt-1.5 text-body leading-relaxed text-muted">
-            {t('只能删除自己上传的内容。')}
-            <br />
-            {t('如需删除，请联系管理员。')}
-          </p>
-          <div className="mt-4 grid">
-            <DialogButton onClick={onClose} autoFocus>
-              {t('知道了')}
-            </DialogButton>
-          </div>
-        </div>
-      ) : (
-        <>
-          <div className="rounded-t-dialog bg-linear-to-b from-danger/12 to-transparent px-5 pt-5">
-            <DeleteIllustration assets={assets} />
-          </div>
+      <div className="rounded-t-dialog bg-linear-to-b from-danger/12 to-transparent px-5 pt-5">
+        <DeleteIllustration assets={assets} />
+      </div>
 
-          <div className="px-5 pt-2 pb-5">
-            <h2 id="delete-title" className="text-heading font-semibold">
-              {text.title}
-            </h2>
-            <p className="mt-1 text-caption text-muted">{text.message}</p>
-            <div className="mt-5 grid grid-cols-2 gap-2.5">
-              <DialogButton onClick={onClose}>{t('取消')}</DialogButton>
-              <DialogButton
-                variant="danger"
-                icon={Trash2}
-                autoFocus
-                onClick={() => {
-                  onClose()
-                  onConfirm()
-                }}
-              >
-                {text.confirm}
-              </DialogButton>
-            </div>
-          </div>
-        </>
-      )}
+      <div className="px-5 pt-2 pb-5">
+        <h2 id="delete-title" className="text-heading font-semibold">
+          {text.title}
+        </h2>
+        <p className="mt-1 text-caption text-muted">{text.message}</p>
+        <div className="mt-5 grid grid-cols-2 gap-2.5">
+          <DialogButton onClick={onClose}>{t('取消')}</DialogButton>
+          <DialogButton
+            variant="danger"
+            icon={Trash2}
+            autoFocus
+            onClick={() => {
+              onClose()
+              onConfirm()
+            }}
+          >
+            {text.confirm}
+          </DialogButton>
+        </div>
+      </div>
     </div>
   )
 }

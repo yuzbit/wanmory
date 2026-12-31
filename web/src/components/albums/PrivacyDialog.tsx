@@ -3,8 +3,16 @@ import { useEffect, useState } from 'react'
 import Checkbox from '@/components/ui/Checkbox'
 import DialogButton from '@/components/ui/DialogButton'
 import Modal, { DialogActions } from '@/components/ui/Modal'
-import { type Album, type AlbumPrivacyPreview, getAlbumPrivacy, setAlbumPrivacy, type Sharing } from '@/lib/api'
+import {
+  type Album,
+  type AlbumPrivacyPreview,
+  getAlbumPrivacy,
+  isSynced,
+  setAlbumPrivacy,
+  type Sharing,
+} from '@/lib/api'
 import { showError } from '@/lib/dialog'
+import InviteOption from './InviteOption'
 import SharingPicker from './SharingPicker'
 import { t } from '@/i18n'
 
@@ -23,6 +31,7 @@ export default function PrivacyDialog({
 }) {
   const [sharing, setSharing] = useState<Sharing>({ private: album.private, members: album.members })
   const priv = sharing.private
+  const [invite, setInvite] = useState(album.invite)
   const [hideMine, setHideMine] = useState(album.hide_mine)
   const [unhide, setUnhide] = useState(true)
   const [counts, setCounts] = useState<AlbumPrivacyPreview | null>(null)
@@ -44,12 +53,13 @@ export default function PrivacyDialog({
   const stopping = album.hide_mine && !hiding && (counts?.hidden ?? 0) > 0
   const sameMembers =
     sharing.members.length === album.members.length && sharing.members.every((m) => album.members.includes(m))
-  const changed = priv !== album.private || !sameMembers || hiding !== album.hide_mine
+  const changed =
+    priv !== album.private || !sameMembers || hiding !== album.hide_mine || (!priv && invite !== album.invite)
 
   const save = async () => {
     setSaving(true)
     try {
-      await setAlbumPrivacy(album.id, { ...sharing, hide_mine: hiding, unhide: stopping && unhide })
+      await setAlbumPrivacy(album.id, { ...sharing, invite, hide_mine: hiding, unhide: stopping && unhide })
       onDone()
       onClose()
     } catch (e) {
@@ -71,6 +81,10 @@ export default function PrivacyDialog({
           }
         />
       </div>
+
+      {isSynced(album) && !priv && (
+        <InviteOption album={album} members={sharing.members} checked={invite} onChange={setInvite} className="mt-4" />
+      )}
 
       {stopping && (
         <Checkbox checked={unhide} onChange={setUnhide} title={t('取消这些照片的隐藏')} className="mt-4">

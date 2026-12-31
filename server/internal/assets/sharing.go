@@ -48,10 +48,10 @@ func (s *Store) IsAvatar(ctx context.Context, id uuid.UUID) (bool, error) {
 	return ok, err
 }
 
-// VisibleIDs 返回 ids 里 user 看得到的那些。
+// VisibleIDs 返回 ids 里 user 打得开的那些：看得到的，和他自己删掉、还在他的「最近删除」里的。
 func (s *Store) VisibleIDs(ctx context.Context, ids []uuid.UUID, user uuid.UUID) (map[uuid.UUID]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM assets WHERE id = ANY($1::uuid[]) AND `+
-		db.Visible("assets", "$2"), uuidStrings(ids), user)
+		db.Reachable("assets", "$2"), uuidStrings(ids), user)
 	if err != nil {
 		return nil, err
 	}
@@ -67,10 +67,10 @@ func (s *Store) VisibleIDs(ctx context.Context, ids []uuid.UUID, user uuid.UUID)
 	return seen, rows.Err()
 }
 
-// visibleUnhiddenIDs 和 VisibleIDs 一样，再去掉别人隐藏的
+// visibleUnhiddenIDs 和 VisibleIDs 一样，再去掉别人隐藏的、主人已经删掉的
 func (s *Store) visibleUnhiddenIDs(ctx context.Context, ids []uuid.UUID, user uuid.UUID) (map[uuid.UUID]bool, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM assets WHERE id = ANY($1::uuid[])
-		AND (NOT hidden OR hidden_by = $2) AND `+db.Visible("assets", "$2"), uuidStrings(ids), user)
+		AND (NOT `+db.Hidden("assets", "$2")+` OR hidden_by = $2) AND `+db.Reachable("assets", "$2"), uuidStrings(ids), user)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,9 @@ func (s *Store) Share(ctx context.Context, owner uuid.UUID, ids, users []uuid.UU
 		     ins AS (
 			INSERT INTO asset_shares (asset_id, user_id)
 			SELECT m.id, u.id FROM mine m CROSS JOIN users u WHERE u.id = ANY($3::uuid[]) AND u.id <> $2
-			ON CONFLICT DO NOTHING RETURNING 1)
+			ON CONFLICT DO NOTHING RETURNING asset_id, user_id),
+		     back AS (UPDATE asset_marks m SET removed_at = NULL, gone = false, updated_at = now() -- 他以前删掉过：重新分享的又看得到
+			FROM ins WHERE m.asset_id = ins.asset_id AND m.user_id = ins.user_id AND m.removed_at IS NOT NULL)
 		SELECT count(*) FROM mine`, uuidStrings(ids), owner, uuidStrings(users)).Scan(&n)
 	return n, err
 }

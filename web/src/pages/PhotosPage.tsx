@@ -61,6 +61,7 @@ import {
   listAssets,
   type MediaKind,
   removeFromAlbum,
+  canEditInfo,
   canManageAlbum,
   isSynced,
   moveFaces,
@@ -76,6 +77,8 @@ import { unlockAudio } from '@/lib/musicLibrary'
 import { formatCounts } from '@/lib/format'
 import { groupByDay, groupByMonth, groupByPlace, type Section } from '@/lib/groups'
 import { askConfirm, showAlert, showError } from '@/lib/dialog'
+import InviteCard from '@/components/albums/InviteCard'
+import { setJoin } from '@/lib/joinAlbum'
 import { albumAddPath, albumPath, LIBRARY, personPath, RATED, type Route, type View } from '@/lib/views'
 import { t } from '@/i18n'
 import { EMBEDDED, setHostAvatar } from '@/lib/base'
@@ -432,6 +435,10 @@ export default function PhotosPage({
     run(async () => {
       await removeFromAlbum(target.id, ids)
       if (target.id === album?.id) timeline.removeIds(ids) // 正在看这个相册，照片从列表里拿掉
+      // 相册不是我的，照片也不是我的：相册里还有，只是我看不到了
+      if (target.owner !== user.id && timeline.assets.some((a) => ids.includes(a.id) && a.uploaded_by !== user.id))
+        toast.show(t('别人分享的只从你的相册里移除，不影响其他人'))
+      else if (isSynced(target)) toast.show(t('已移除，以后不会再自动加入这个相册'))
       onAlbumsChanged()
       void refresh()
     })
@@ -531,6 +538,7 @@ export default function PhotosPage({
       navigate(albumPath(picking.id))
     })
   const selecting = selection.selectedAssets.length > 0
+  const infoEditable = scopeOf(filter) !== 'deleted' && selection.selectedAssets.every((a) => canEditInfo(a, user))
 
   // 按日子分组的分类（最近添加、已隐藏、最近删除、回忆）按日子分；按拍摄时间排成一片的（图库、收藏、相册、人物……）按月分，
   // 每个月上面一行「2026年11月」，按排序菜单选的时间分（拍摄、添加、收藏日期）
@@ -655,6 +663,22 @@ export default function PhotosPage({
       {viewMenus}
     </>
   )
+  const onJoined = () => {
+    onAlbumsChanged()
+    void timeline.reload()
+    void refresh()
+  }
+  const joinButton = album?.join && !album.invited && (
+    <Button
+      toolbar
+      primary={album.join !== 'on'}
+      onClick={async () => {
+        if (await setJoin(album, album.join !== 'on')) onJoined()
+      }}
+    >
+      {album.join === 'on' ? t('停止加入') : album.join === 'paused' ? t('确认新条件') : t('自动加入我的照片')}
+    </Button>
+  )
   const addButton = album && (
     <AddPhotosButton
       autoOpen={autoAddTo === album.id}
@@ -732,7 +756,9 @@ export default function PhotosPage({
               onCancel={() => navigate(albumPath(picking.id))}
               onAdd={addPicked}
             />
-          ) : synced || albumHead || personHead ? null : album ? (
+          ) : albumHead || personHead ? null : synced ? (
+            joinButton
+          ) : album ? (
             addButton
           ) : filter.view === 'deleted' ? (
             total > 0 && (
@@ -784,8 +810,8 @@ export default function PhotosPage({
             person={person}
             people={people}
             onMovePerson={(target) => moveToPerson(selectedIds(), target)}
-            onEditDate={scopeOf(filter) === 'deleted' ? undefined : () => setBatchEdit('date')}
-            onEditLocation={scopeOf(filter) === 'deleted' ? undefined : () => setBatchEdit('location')}
+            onEditDate={!infoEditable ? undefined : () => setBatchEdit('date')}
+            onEditLocation={!infoEditable ? undefined : () => setBatchEdit('location')}
             menuExtra={selection.selectedAssets.length === 1 ? avatarItem(selection.selectedAssets[0]) : undefined}
           />
         </SelectionBar>
@@ -825,8 +851,10 @@ export default function PhotosPage({
         <AlbumHead album={albumHead} summary={summaryText}>
           {canPlay && playButton}
           {!guest && !synced && addButton}
+          {joinButton}
         </AlbumHead>
       )}
+      {album?.invited && !picking && <InviteCard key={album.id} album={album} onAnswered={onJoined} />}
       {/* 和第一个月份同一行，靠右；没有照片（筛没了）时自己占一行 */}
       {albumHead && (album!.count > 0 || ordered.length > 0) && (
         <div className={cx('relative z-32 mt-5.5 -mr-1 flex justify-end', !empty && '-mb-5.5 h-0')}>

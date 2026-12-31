@@ -294,7 +294,7 @@ func (s *Service) finishUpload(hook tusd.HookEvent) (tusd.HTTPResponse, error) {
 		patch.Rating = &r
 	}
 	if patch != (Patch{}) {
-		if _, err := s.store.UpdateMany(ctx, auth.UserID(hook.Context), false, []uuid.UUID{a.ID}, patch); err != nil {
+		if _, err := s.store.UpdateMany(ctx, auth.UserID(hook.Context), []uuid.UUID{a.ID}, patch); err != nil {
 			log.Printf("assets: cannot set favorite/rating on %s: %v", meta["filename"], err)
 		}
 	}

@@ -34,6 +34,7 @@ import {
   type Asset,
   type AssetPatch,
   faceThumbUrl,
+  canTakeOut,
   isSynced,
   type MoveTarget,
   type Person,
@@ -134,7 +135,7 @@ export default function SelectionActions({
         count={assets.length}
         video={assets.every((a) => a.type === 'video')}
         hidden={scope === 'hidden'}
-        inAlbum={!!album && !isSynced(album)} // 自动同步的智能相册不能手动移除
+        inAlbum={!!album && canTakeOut(album, assets, user)}
         disabled={busy}
         onDownload={onDownload}
         onShare={() => shareAssets(assets, onDownload)}
@@ -169,14 +170,11 @@ export function DeleteButton({
   const close = useCallback(() => setOpen(false), [])
   const anchor = useRef<HTMLDivElement>(null)
   useDismiss(anchor, open, close)
-  // 成员只能删除自己传的照片，管理员能删任何人的（服务器也会检查）：选了别人的，点了只说明为什么不能删
   const { user } = useCurrentUser()
-  const blocked = !user.is_admin && total === undefined && assets.some((a) => a.uploaded_by !== user.id)
-  // 内嵌进 YesNAS 时用它的确认框（不能删时是一句提示），不弹自己那张卡片
+  // 内嵌进 YesNAS 时用它的确认框，不弹自己那张卡片
   const ask = async () => {
     if (!hasHostTasks()) return setOpen((o) => !o)
-    const text = deleteText(assets, total, permanent)
-    if (blocked) return showAlert(text.blocked, t('只能删除自己上传的内容。') + t('如需删除，请联系管理员。'), 'warn')
+    const text = deleteText(assets, user.id, total, permanent)
     if (!permanent) {
       if (await askConfirm(text.title, { message: text.message, confirmLabel: text.confirm, danger: true })) onConfirm()
       return
@@ -185,7 +183,7 @@ export function DeleteButton({
     const p = await purgePreview(total === undefined ? assets.map((a) => a.id) : undefined).catch(() => null)
     const answer = await askHost({
       title: text.title,
-      desc: p && !p.in_sources ? text.message : t('删除后无法恢复'),
+      desc: text.theirs || (p && !p.in_sources) ? text.message : t('删除后无法恢复'),
       confirmText: text.confirm,
       cancelText: t('取消'),
       danger: true,
@@ -228,7 +226,6 @@ export function DeleteButton({
           total={total}
           permanent={permanent}
           align={label ? 'end' : 'center'}
-          blocked={blocked}
           onConfirm={onConfirm}
           onClose={close}
         />

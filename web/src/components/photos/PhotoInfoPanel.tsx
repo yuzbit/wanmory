@@ -7,9 +7,10 @@ import {
   type Album,
   type Asset,
   type AssetDetails,
+  canEditInfo,
   assetDetails,
   type InfoPatch,
-  isSynced,
+  canTakeOut,
   faceThumbUrl,
   thumbnailUrl,
   updateAsset,
@@ -30,6 +31,7 @@ import {
 import { osmLink, useMapsEnabled, usePlaceName } from '@/lib/geo'
 import { AdjustDateDialog, EditLocationDialog } from './InfoEditDialogs'
 import { showError } from '@/lib/dialog'
+import { useCurrentUser } from '@/lib/session'
 import { t } from '@/i18n'
 
 // 地图库（Leaflet）比较大，用到地图时才加载
@@ -59,6 +61,8 @@ export default function PhotoInfoPanel({
   const { details, fresh } = useDetails(asset, albums)
   const mapsOn = useMapsEnabled() === true
   const [editing, setEditing] = useState<'date' | 'location' | null>(null)
+  const { user } = useCurrentUser()
+  const editable = canEditInfo(asset, user)
   const save = async (patch: InfoPatch) => onChanged(await updateAsset(asset.id, patch))
   const inAlbums = albums.filter((a) => details?.albums.includes(a.id))
 
@@ -80,16 +84,27 @@ export default function PhotoInfoPanel({
       </header>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-6">
-        <Description key={asset.id} asset={asset} onSave={save} />
+        {editable ? (
+          <Description key={asset.id} asset={asset} onSave={save} />
+        ) : (
+          asset.description && <Card className="px-3 py-2.5 break-words whitespace-pre-wrap">{asset.description}</Card>
+        )}
         <Rating asset={asset} onChanged={onChanged} />
         {details && (details.people.length > 0 || details.face_status === 'pending') && (
           <PeopleCard asset={asset} details={details} onOpen={onOpenPerson} />
         )}
         {inAlbums.length > 0 && (
-          <AlbumsCard albums={inAlbums} onOpen={onOpenAlbum} onRemove={(album) => onRemoveFromAlbum(album)} />
+          <AlbumsCard
+            asset={asset}
+            albums={inAlbums}
+            onOpen={onOpenAlbum}
+            onRemove={(album) => onRemoveFromAlbum(album)}
+          />
         )}
-        <ShotCard asset={asset} onEditDate={() => setEditing('date')} />
-        <LocationCard asset={asset} mapsOn={mapsOn} onEdit={() => setEditing('location')} />
+        <ShotCard asset={asset} onEditDate={editable ? () => setEditing('date') : undefined} />
+        {(editable || (asset.latitude != null && asset.longitude != null)) && (
+          <LocationCard asset={asset} mapsOn={mapsOn} onEdit={editable ? () => setEditing('location') : undefined} />
+        )}
 
         <p className="flex items-center gap-2 px-1 text-caption text-muted">
           <Upload className="size-3.5" strokeWidth={1.8} />
@@ -185,7 +200,7 @@ function Rating({ asset, onChanged }: { asset: Asset; onChanged: (asset: Asset) 
 
 // ShotCard 照着 macOS「照片」排：第一行「周二 · 2026年10月27日 · 13:01」和编辑，第二行文件名；
 // 相机和格式；镜头（手机写成「主摄像头 — 26 mm ƒ1.6」）、像素和大小；最下面一排参数，中间短竖线隔开
-function ShotCard({ asset, onEditDate }: { asset: Asset; onEditDate: () => void }) {
+function ShotCard({ asset, onEditDate }: { asset: Asset; onEditDate?: () => void }) {
   const { day, weekday, time } = viewerDate(asset)
   const c = asset.camera
   const camera = c && cameraName(c)
@@ -207,7 +222,7 @@ function ShotCard({ asset, onEditDate }: { asset: Asset; onEditDate: () => void 
           <p className="min-w-0 truncate text-heading font-medium tabular-nums">
             {weekday} · {day} · {time}
           </p>
-          <EditLink onClick={onEditDate} />
+          {onEditDate && <EditLink onClick={onEditDate} />}
         </div>
         <p className="mt-1 flex min-w-0 items-center gap-1.5 text-muted" title={asset.file_name}>
           <FileIcon className="size-4 shrink-0" strokeWidth={1.7} />
@@ -258,7 +273,7 @@ function Pill({ children }: { children: ReactNode }) {
 }
 
 // AlbumsCard 是照片所在的相册，点一下打开；手动放进去的可以从相册移除（鼠标移上去出现按钮），
-// 按条件自动同步的智能相册不能手动移除
+// 按条件自动同步的智能相册只能移除自动加入进去的自己的照片
 // PeopleCard 是照片里起了名字的人：小头像、名字，设了生日的写上拍照时多大。点一下看这个人的照片
 // PeopleCard 是「人物」：照片里认出来的每个人一行（小头像、名字，有生日时写拍照时几岁），点进那个人的页面；
 // 还没起名字的写「未命名」，点进去可以起名字。没认出是谁的脸不显示。
@@ -308,14 +323,17 @@ function yearsAgo(taken: Date) {
 }
 
 function AlbumsCard({
+  asset,
   albums,
   onOpen,
   onRemove,
 }: {
+  asset: Asset
   albums: Album[]
   onOpen: (album: Album) => void
   onRemove: (album: Album) => Promise<void>
 }) {
+  const { user } = useCurrentUser()
   const [removing, setRemoving] = useState<string | null>(null)
   return (
     <Card>
@@ -337,7 +355,7 @@ function AlbumsCard({
                 <span className="block text-caption text-muted tabular-nums">{t('{n} 项', { n: a.count })}</span>
               </span>
             </button>
-            {!isSynced(a) && (
+            {canTakeOut(a, [asset], user) && (
               <Tooltip label={t('从相册移除')}>
                 <button
                   type="button"
@@ -365,7 +383,7 @@ function AlbumsCard({
 }
 
 // LocationCard：有位置时是一张地图（在线地图关着时只写坐标），下面地名链接到 OpenStreetMap；没有位置时是「添加位置」
-function LocationCard({ asset, mapsOn, onEdit }: { asset: Asset; mapsOn: boolean; onEdit: () => void }) {
+function LocationCard({ asset, mapsOn, onEdit }: { asset: Asset; mapsOn: boolean; onEdit?: () => void }) {
   const { latitude: lat, longitude: lon } = asset
   const reverse = usePlaceName(lat, lon, mapsOn && !asset.place_name)
   const name = asset.place_name ?? reverse // 改位置时选的地名优先，没有再按坐标反查
@@ -405,7 +423,7 @@ function LocationCard({ asset, mapsOn, onEdit }: { asset: Asset; mapsOn: boolean
           <span className="truncate">{name ?? formatCoords(lat, lon)}</span>
           <ArrowUpRight className="size-4 shrink-0" />
         </a>
-        <EditLink onClick={onEdit} />
+        {onEdit && <EditLink onClick={onEdit} />}
       </div>
       {(asset.edited.includes('location') || asset.guessed.includes('location')) && (
         <p className="-mt-1.5 px-3 pb-2 text-caption text-muted">

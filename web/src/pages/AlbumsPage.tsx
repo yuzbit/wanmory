@@ -127,6 +127,11 @@ export default function AlbumsPage({
                     )}
                   </span>
                 )}
+                {album.invited && (
+                  <span className="absolute top-2 left-2 rounded-full bg-accent px-2.5 py-0.5 text-caption font-medium text-on-accent">
+                    {t('邀请')}
+                  </span>
+                )}
                 {/* 拖着文件停在这个封面上：盖一层提示，松开就传进这个相册 */}
                 {dropOn === album.id && (
                   <span className="absolute inset-0 flex items-center justify-center rounded-[16px] border-2 border-dashed border-accent bg-page/75 px-3 text-center text-body font-medium">
@@ -167,6 +172,7 @@ export default function AlbumsPage({
                   onDelete={() => onDelete(album)}
                   onChangeCover={() => setPicking(album)}
                   onPrivacy={() => setPrivacy(album)}
+                  onJoined={onChanged}
                   contextAt={context?.id === album.id ? context : null}
                   onContextClose={() => setContext(null)}
                 />

@@ -286,7 +286,7 @@ func (s *Store) AlbumsOf(ctx context.Context, user, id uuid.UUID) ([]uuid.UUID, 
 		args := []any{id}
 		var in bool
 		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM assets WHERE id = $1 AND `+
-			scopeConditions[ScopeNormal]+` AND `+al.Rules.SQL(&args)+`)`, args...).Scan(&in)
+			scopeConditions[ScopeNormal]+` AND `+smartIn(&args, al.Rules, al.ID, albumAccess{Owner: al.Owner, Private: al.Private}, user)+`)`, args...).Scan(&in)
 		if err != nil {
 			return nil, err
 		}
