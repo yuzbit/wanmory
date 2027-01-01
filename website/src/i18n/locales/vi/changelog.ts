@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.10': [
+    "Trong ứng dụng di động, bạn có thể lọc các ảnh có người",
+  ],
   'v0.7.9': [
     "Khi tạo album thông minh trong ứng dụng di động, bạn có thể xem trước các ảnh phù hợp, không chỉ số lượng",
   ],

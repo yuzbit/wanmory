@@ -4,6 +4,10 @@ Each version's section becomes the notes of its GitHub Release, which Settings �
 Newest first; headings look like `## v0.5.1 — 2026-11-17`. Fixes start with `Fix: `.
 Translations live in `website/src/i18n/locales/<lang>/changelog.ts`, one string per bullet in the same order.
 
+## v0.7.10 — 2027-01-01
+
+- In the mobile app, you can filter for photos with people in them
+
 ## v0.7.9 — 2026-12-31
 
 - While making a smart album in the mobile app, you can preview the photos that match its rules, not just how many there are

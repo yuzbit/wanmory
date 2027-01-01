@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.10': [
+    "モバイルアプリで、人が写っている写真だけに絞り込めるようになりました",
+  ],
   'v0.7.9': [
     "モバイルアプリでスマートアルバムを作成するとき、条件に合う写真の枚数だけでなく、写真そのものをプレビューできるようになりました",
   ],

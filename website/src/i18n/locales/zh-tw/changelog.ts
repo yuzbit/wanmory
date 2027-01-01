@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.10': [
+    "手機 App 的篩選裡可以只看有人物的照片",
+  ],
   'v0.7.9': [
     "在手機 App 裡新增智慧相簿時，可以預覽符合條件的照片，不只是看到數量",
   ],

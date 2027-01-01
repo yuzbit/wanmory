@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.10': [
+    "En la aplicación móvil puedes filtrar las fotos en las que aparecen personas",
+  ],
   'v0.7.9': [
     "Al crear un álbum inteligente en la aplicación móvil, puedes ver de antemano las fotos que coinciden, no solo cuántas son",
   ],

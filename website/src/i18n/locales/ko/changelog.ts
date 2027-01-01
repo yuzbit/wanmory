@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.10': [
+    "모바일 앱에서 사람이 나온 사진만 골라 볼 수 있습니다",
+  ],
   'v0.7.9': [
     "모바일 앱에서 스마트 앨범을 만들 때 조건에 맞는 사진의 수뿐 아니라 사진도 미리 볼 수 있습니다",
   ],
