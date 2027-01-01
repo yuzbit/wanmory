@@ -284,7 +284,7 @@ type Filter struct {
 	Query      string      // 按意思搜（「海边日落」「生日蛋糕」），由 CLIP 找出照片
 	Camera     string      // 只要这个型号的相机（EXIF 的 Model）拍的
 	Lens       string      // 只要这个镜头拍的
-	Tag        string      // 只要这个分类的：screenshot、id、document、food、pet、scenery
+	Tag        string      // 只要这个分类的：screenshot、id、document、food、pet、scenery；people 是照片里有人的（见 hasPeople）
 	Kinds      []string    // 只要这几种：photo 照片（不含动图）、video 视频、gif 动图；空的是都要
 	User       uuid.UUID   // 谁在看：「已隐藏」只列他自己隐藏的（见 where）
 	Uploaders  []uuid.UUID // 只要这几个人传的；空的是都要
@@ -296,6 +296,13 @@ type Filter struct {
 	// 只要拍摄时间在 [From, To) 之间的，网页上在日历里点了某年、某月、某天时用。为空表示不限
 	From, To *time.Time
 }
+
+// tagPeople 按「照片里有人」筛（tag=people）。hasPeople 是它的条件：脸够清楚，或者已经认出是谁；
+// 背景里模糊的路人不算
+const (
+	tagPeople = "people"
+	hasPeople = `assets.id IN (SELECT asset_id FROM faces WHERE good OR person_id IS NOT NULL)`
+)
 
 // ParseFilter 从 URL 参数读筛选条件：view=recent（最近 30 天上传的，按上传时间排）、view=hidden、view=deleted、
 // favorite=true、rating=1..5（可以几个用逗号隔开：rating=4,5）、album=<相册 ID>、person=<人物 ID>、with=<另一个人物 ID>（两个人的合照）、
@@ -520,7 +527,9 @@ func (f Filter) where(args *[]any) string {
 		*args = append(*args, f.Lens)
 		sql += fmt.Sprintf(` AND %s = $%d`, smartFields["lens"].expr, len(*args))
 	}
-	if f.Tag != "" {
+	if f.Tag == tagPeople { // 认得出脸的，不是 CLIP 分的类
+		sql += ` AND ` + hasPeople
+	} else if f.Tag != "" {
 		*args = append(*args, f.Tag)
 		// AI 算的分类，或者用户在这个分类里上传、手动归进来的（manual_tags）
 		cond := fmt.Sprintf(`($%[1]d = ANY(tags) OR $%[1]d = ANY(manual_tags))`, len(*args))

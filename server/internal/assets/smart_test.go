@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
@@ -186,6 +187,73 @@ func TestSmartRulesAI(t *testing.T) {
 		slices.Sort(got)
 		if strings.Join(got, "") != c.want {
 			t.Errorf("%+v 得到 %v，应该是 %s", c.rule, got, c.want)
+		}
+	}
+}
+
+// tag=people 只要有人的照片：脸够清楚，或者已经认出是谁；背景里模糊的路人不算
+func TestTagPeople(t *testing.T) {
+	url := os.Getenv("WANMORY_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("没有测试数据库")
+	}
+	ctx := t.Context()
+	conn, err := db.Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.Migrate(ctx, conn); err != nil {
+		t.Fatal(err)
+	}
+	viewer := uuid.New()
+	s := &Service{db: conn, store: NewStore(conn)}
+	before, err := s.countPeople(ctx, viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := uuid.New()
+	if _, err := conn.ExecContext(ctx, `INSERT INTO people (id) VALUES ($1)`, person); err != nil {
+		t.Fatal(err)
+	}
+	var ids []uuid.UUID
+	defer func() {
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `DELETE FROM assets WHERE original_path LIKE '/tag-people/%'`)
+		_, _ = conn.ExecContext(context.WithoutCancel(ctx), `DELETE FROM people WHERE id = $1`, person)
+	}()
+	for _, c := range []struct {
+		name  string
+		faces int
+		good  bool
+		who   *uuid.UUID
+	}{{"clear", 2, true, nil}, {"known", 1, false, &person}, {"stranger", 1, false, nil}, {"empty", 0, false, nil}} {
+		var id uuid.UUID
+		if err := conn.QueryRowContext(ctx, `INSERT INTO assets (original_path, type, mime_type, checksum, file_size, file_mtime)
+			VALUES ($1, 'image', 'image/jpeg', $2, 1, now()) RETURNING id`, "/tag-people/"+c.name, []byte(uuid.NewString())).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+		for range c.faces {
+			if _, err := conn.ExecContext(ctx, `INSERT INTO faces (asset_id, model_id, box_x, box_y, box_w, box_h, landmarks, score, blur, yaw, good, embedding, person_id)
+				VALUES ($1, 'm', 0, 0, 1, 1, '[]', 1, 1, 0, $2, array_fill(0.1, ARRAY[512])::vector, $3)`, id, c.good, c.who); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	after, err := s.countPeople(ctx, viewer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after-before != 2 {
+		t.Errorf("有人的照片多了 %d 张，应该是 2", after-before)
+	}
+	list, _, err := s.store.Page(ctx, Filter{Order: OrderTimeline, User: viewer, Tag: tagPeople}, nil, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []bool{true, true, false, false} {
+		if got := slices.ContainsFunc(list, func(a *Asset) bool { return a.ID == ids[i] }); got != want {
+			t.Errorf("第 %d 张列出来了 %v，应该是 %v", i, got, want)
 		}
 	}
 }

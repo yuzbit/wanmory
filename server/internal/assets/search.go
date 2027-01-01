@@ -32,7 +32,7 @@ type Option struct {
 }
 
 // searchOptions：GET /api/search/options，搜索框里能选的筛选：分类、相机、镜头（只列有照片的，多的在前）。
-// 人物另有 /api/people
+// 每个人物另有 /api/people；这里的 people 是有人的照片一共几张（tag=people），没有时是空的
 func (s *Service) searchOptions(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	resp := map[string][]Option{"categories": {}, "cameras": {}, "lenses": {}}
@@ -46,6 +46,15 @@ func (s *Service) searchOptions(w http.ResponseWriter, r *http.Request) {
 		if n := counts[c.Key]; n > 0 {
 			resp["categories"] = append(resp["categories"], Option{Value: c.Key, Label: c.Label, Count: n})
 		}
+	}
+	people, err := s.countPeople(ctx, auth.UserID(ctx))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	resp["people"] = []Option{}
+	if people > 0 {
+		resp["people"] = []Option{{Value: tagPeople, Label: "人物", Count: people}}
 	}
 	for key, field := range map[string]string{"cameras": "camera", "lenses": "lens"} {
 		list, err := s.countBy(ctx, smartFields[field].expr, auth.UserID(ctx))
@@ -82,6 +91,13 @@ func (s *Service) countTags(ctx context.Context, user uuid.UUID) (map[string]int
 		counts[tag] = n
 	}
 	return counts, rows.Err()
+}
+
+// countPeople 数平时能看见的照片里有人的有几张，和按 tag=people 筛的条件一致
+func (s *Service) countPeople(ctx context.Context, user uuid.UUID) (n int, err error) {
+	args := []any{}
+	err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM assets`+Filter{User: user, Tag: tagPeople}.where(&args), args...).Scan(&n)
+	return n, err
 }
 
 // countBy 按 expr 的值数照片（平时能看见的），多的在前，最多 50 个
