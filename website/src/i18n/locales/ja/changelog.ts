@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.9': [
+    "モバイルアプリでスマートアルバムを作成するとき、条件に合う写真の枚数だけでなく、写真そのものをプレビューできるようになりました",
+  ],
   'v0.7.8': [
     "共有されたスマートアルバムに、条件に合う自分の写真を自動で追加できるようになりました。オフにすると写真はアルバムから外れます。アルバムの所有者はメンバーを招待でき、参加・辞退・停止した人を確認できます",
     "ほかの人が共有した写真やアルバムを削除しても、自分の画面から消えるだけになりました",

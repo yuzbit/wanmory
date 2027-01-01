@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.9': [
+    "Ao criar um álbum inteligente no aplicativo, você pode ver uma prévia das fotos que combinam, e não só quantas são",
+  ],
   'v0.7.8': [
     "Em um álbum inteligente compartilhado com você, suas próprias fotos que combinam podem ser adicionadas automaticamente; ao desativar, elas saem do álbum. O dono pode convidar os membros e ver quem entrou, recusou ou parou",
     "Excluir ou remover fotos e álbuns que outros compartilham com você só os faz sumir para você",

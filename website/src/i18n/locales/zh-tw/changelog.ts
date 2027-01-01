@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.9': [
+    "在手機 App 裡新增智慧相簿時，可以預覽符合條件的照片，不只是看到數量",
+  ],
   'v0.7.8': [
     "別人分享給你的智慧相簿可以「自動加入我的照片」：你自己符合條件的照片會自動進去，隨時可以關閉並撤出。相簿主人可以邀請成員加入，並看到誰已加入、已拒絕或已停止",
     "刪除或移除別人分享給你的照片和相簿，只會從你自己這裡消失，不影響別人",

@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.9': [
+    "Khi tạo album thông minh trong ứng dụng di động, bạn có thể xem trước các ảnh phù hợp, không chỉ số lượng",
+  ],
   'v0.7.8': [
     "Trong album thông minh được chia sẻ với bạn, ảnh phù hợp của chính bạn có thể tự động được thêm vào; khi tắt, ảnh sẽ rời album. Chủ album có thể mời thành viên và xem ai đã tham gia, từ chối hoặc dừng",
     "Xóa hoặc gỡ ảnh và album người khác chia sẻ với bạn chỉ làm chúng biến mất ở phía bạn",

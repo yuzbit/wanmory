@@ -3,6 +3,9 @@
 // A version missing here (or with a different number of bullets) falls back to the English original.
 
 const changelog: Record<string, string[]> = {
+  'v0.7.9': [
+    "Lors de la création d'un album intelligent dans l'application mobile, vous pouvez prévisualiser les photos correspondantes, et pas seulement leur nombre",
+  ],
   'v0.7.8': [
     "Dans un album intelligent partagé avec vous, vos propres photos correspondantes peuvent être ajoutées automatiquement ; si vous désactivez l'option, elles quittent l'album. Le propriétaire peut inviter les membres et voir qui participe, a refusé ou a arrêté",
     "Supprimer ou retirer des photos et albums que d'autres partagent avec vous ne les fait disparaître que chez vous",
