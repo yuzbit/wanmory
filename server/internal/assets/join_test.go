@@ -65,6 +65,22 @@ func TestJoinSmartAlbum(t *testing.T) {
 	ok(err)
 	t.Cleanup(func() { conn.Exec(`DELETE FROM albums WHERE id = $1`, album) })
 
+	// 新建时的预览：只有自己看得到的，最近的在前，张数和统计的一样
+	as := auth.WithUser(ctx, &auth.User{ID: mom})
+	found, err := s.Matching(as, *fav, mom, 100)
+	ok(err)
+	if n, err := s.CountMatching(as, *fav, mom); err != nil || n != len(found) {
+		t.Errorf("预览 %d 张，统计 %d 张 %v", len(found), n, err)
+	}
+	for _, a := range found {
+		if name := names[a.ID]; name != "" && name != "mom1" && name != "mom2" {
+			t.Errorf("预览里不该有 %s", name)
+		}
+	}
+	if one, err := s.Matching(as, *fav, mom, 1); err != nil || len(one) != 1 || one[0].ID != found[0].ID {
+		t.Errorf("只要一张时应该是最近的那张 %v", err)
+	}
+
 	// 相册里（列表、张数、增量刷新、照片在哪些相册）看到的都要一样
 	sees := func(when string, who uuid.UUID, want ...string) {
 		t.Helper()

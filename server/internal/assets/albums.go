@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -244,6 +245,13 @@ func (s *Store) CountMatching(ctx context.Context, rules SmartRules, user uuid.U
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM assets WHERE `+scopeConditions[ScopeNormal]+
 		` AND `+db.Visible("assets", "$1")+` AND `+rules.SQL(&args, "$1"), args...).Scan(&n)
 	return n, err
+}
+
+// Matching 是符合条件的照片里最近的 limit 张，新建智能相册时「预览匹配结果」用，和 CountMatching 数的是同一批
+func (s *Store) Matching(ctx context.Context, rules SmartRules, user uuid.UUID, limit int) ([]*Asset, error) {
+	args := []any{user, limit}
+	return s.query(ctx, `SELECT `+assetColumns(ctx)+` FROM assets WHERE `+scopeConditions[ScopeNormal]+
+		` AND `+db.Visible("assets", "$1")+` AND `+rules.SQL(&args, "$1")+` ORDER BY `+takenExpr+` DESC, id DESC LIMIT $2`, args...)
 }
 
 // addable 是照片 a 能不能由 who 放进相册 al（a、al 是表别名，who 是 SQL 表达式）：私有相册里放自己看得到的；
@@ -1196,7 +1204,8 @@ func validRules(w http.ResponseWriter, rules *SmartRules) bool {
 	return true
 }
 
-// previewSmart：POST /api/albums/preview，请求体是条件，返回 {"count": 符合条件的照片数}
+// previewSmart：POST /api/albums/preview，请求体是条件，返回 {"count": 符合条件的照片数}；
+// 带 ?items=60 时还有 "items"：最近的 60 张（最多 100 张）
 func (s *Service) previewSmart(w http.ResponseWriter, r *http.Request) {
 	var rules SmartRules
 	if !decode(w, r, &rules) || !validRules(w, &rules) {
@@ -1207,7 +1216,19 @@ func (s *Service) previewSmart(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.JSON(w, http.StatusOK, map[string]int{"count": n})
+	resp := map[string]any{"count": n}
+	if want, _ := strconv.Atoi(r.URL.Query().Get("items")); want > 0 {
+		list, err := s.store.Matching(r.Context(), rules, auth.UserID(r.Context()), min(want, 100))
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if list == nil {
+			list = []*Asset{}
+		}
+		resp["items"] = list
+	}
+	httpx.JSON(w, http.StatusOK, resp)
 }
 
 // valueFields 是可以列出已有值的字段（条件里填相机型号、镜头时下拉提示）
